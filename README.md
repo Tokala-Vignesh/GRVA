@@ -163,6 +163,7 @@ npm run build:ts --prefix desktop
 
 ## Documentation Index
 
+- [What is Task Pipeline? (Autonomous Workflow Guide)](docs/task-pipeline.md)
 - [UI Screens & Design System Guide](UI_SCREENS.md)
 - [Architecture Specification](ARCHITECTURE.md)
 - [Architecture Notes](docs/architecture.md)

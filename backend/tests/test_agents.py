@@ -308,15 +308,21 @@ def test_autonomous_agent_triage_and_docker_remediation():
     from unittest.mock import patch
     from app.credentials.vault import vault
     from app.workers.scheduler import worker
+    from app.models.entities import ApplicationSetting
 
     init_database()
     conn_id = str(uuid.uuid4())
     res_id = str(uuid.uuid4())
     cred_ref = f"test_docker_{conn_id[:8]}"
-    now = datetime.now(timezone.utc)
     vault.set_credentials(cred_ref, {"daemon_url": "http://127.0.0.1:2375"})
 
     with SyncSessionLocal() as session:
+        # Ensure default full autonomy is enabled
+        setting = session.query(ApplicationSetting).filter_by(key="autonomous_remediation").first()
+        if setting:
+            setting.value = "true"
+        else:
+            session.add(ApplicationSetting(key="autonomous_remediation", value="true"))
         session.add(
             CloudConnection(
                 id=conn_id,
@@ -372,27 +378,19 @@ def test_autonomous_agent_triage_and_docker_remediation():
         assert eval_res["alerts_evaluated"] >= 1
         assert eval_res["incidents_triaged"] >= 1
 
+        # In default fully autonomous mode, remediation is auto-approved and executed immediately
         with SyncSessionLocal() as session:
             inc = session.query(Incident).filter_by(resource_id=res_id).first()
             assert inc is not None
             assert inc.ai_investigation_status == "completed"
-            assert inc.status == "awaiting_approval"
-            rem = session.query(RemediationAction).filter_by(incident_id=inc.id, status="pending_approval").first()
+            assert inc.status == "resolved"
+            rem = session.query(RemediationAction).filter_by(incident_id=inc.id).first()
             assert rem is not None
             assert rem.action_type == "restart_container"
-            rem_id = rem.id
-            inc_id = inc.id
-
-        appr = RemediationExecutor.approve_action(rem_id, approver="test_operator")
-        assert appr["status"] == "approved"
-        exec_res = RemediationExecutor.execute_action(rem_id)
-        assert exec_res["status"] == "executed"
-        assert "restarted container" in exec_res["output"].lower()
-
-        with SyncSessionLocal() as session:
-            inc_after = session.query(Incident).filter_by(id=inc_id).first()
+            assert rem.status == "executed"
+            assert rem.approved_by == "autonomous_ai_agent"
+            assert "restarted container" in (rem.execution_output or "").lower()
             res_after = session.query(CloudResource).filter_by(id=res_id).first()
-            assert inc_after.status == "resolved"
             assert res_after.status == "running"
 
 

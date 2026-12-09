@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Notification, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Notification, shell } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import isDev from 'electron-is-dev';
@@ -12,12 +12,15 @@ let mainWindow: BrowserWindow | null = null;
 let backendManager: BackendManager | null = null;
 
 async function createWindow() {
+  Menu.setApplicationMenu(null);
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1024,
     minHeight: 700,
-    backgroundColor: '#020617', // slate-950
+    autoHideMenuBar: true,
+    backgroundColor: '#F5F7FA',
     show: true,
     title: 'CloudSentinel AI — Unified Multi-Cloud Observability',
     webPreferences: {
@@ -28,6 +31,8 @@ async function createWindow() {
       webSecurity: true,
     },
   });
+
+  mainWindow.setMenuBarVisibility(false);
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();

@@ -40,13 +40,14 @@ def init_database() -> None:
     # Seed default application settings if not already present
     with SyncSessionLocal() as session:
         default_settings = [
-            ("theme", "dark", "general"),
+            ("theme", "light", "general"),
             ("discovery_interval_seconds", "900", "monitoring"),
             ("metrics_interval_seconds", "300", "monitoring"),
             ("private_host_interval_seconds", "60", "monitoring"),
             ("alert_interval_seconds", "60", "monitoring"),
             ("ollama_base_url", settings.OLLAMA_BASE_URL, "ollama"),
             ("ollama_model", settings.OLLAMA_MODEL, "ollama"),
+            ("autonomous_remediation", "true", "ai"),
             ("ml_anomaly_contamination", "0.05", "ml"),
             ("ml_min_training_samples", "15", "ml"),
             ("data_retention_days", "30", "retention"),

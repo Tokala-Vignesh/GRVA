@@ -651,6 +651,21 @@ class MonitoringWorker:
             reconcile_all_projects(session)
             logger.info(f"[Worker] Ingested {total_samples} normalized metric records across resources.")
 
+        try:
+            self.job_alert_evaluation()
+        except Exception as eval_exc:
+            logger.debug(f"[Worker] Post-collection alert evaluation warning: {eval_exc}")
+
+    @staticmethod
+    def _is_autonomous_remediation_enabled(session) -> bool:
+        """Check whether autonomous safe remediation execution is enabled (defaults to True)."""
+        from app.models.entities import ApplicationSetting
+
+        row = session.query(ApplicationSetting).filter_by(key="autonomous_remediation").first()
+        if row and row.value is not None:
+            return str(row.value).strip().lower() not in ("false", "0", "no", "off", "manual")
+        return True
+
     def run_autonomous_triage(
         self,
         inc_id: str,
@@ -658,14 +673,20 @@ class MonitoringWorker:
         resource_id: Optional[str],
         title: str,
     ) -> Optional[dict]:
-        """Autonomously invoke the LangGraph 7-agent pipeline for a newly detected incident."""
+        """
+        Autonomously invoke the LangGraph 7-agent pipeline for an incident, and when autonomous
+        remediation mode is active, execute safe allowlisted remediations without manual intervention.
+        """
         try:
             from app.agents.workflow import multi_agent_system
+            from app.models.entities import RemediationAction
+            from app.remediation.executor import RemediationExecutor
 
             with SyncSessionLocal() as session:
                 inc = session.query(Incident).filter_by(id=inc_id).first()
                 if not inc:
                     return None
+                auto_exec = self._is_autonomous_remediation_enabled(session)
                 inc.ai_investigation_status = "running"
                 inc.updated_at = datetime.now(timezone.utc)
                 session.commit()
@@ -709,6 +730,7 @@ class MonitoringWorker:
                                     "incident_number": inc_number,
                                     "findings_count": len(findings),
                                     "proposed_remediations": len(proposed),
+                                    "autonomous_mode": auto_exec,
                                 }
                             ),
                             timestamp=datetime.now(timezone.utc),
@@ -716,9 +738,60 @@ class MonitoringWorker:
                     )
                     session.commit()
 
+            # Autonomous remediation phase: execute queued low-risk allowlisted actions directly
+            executed_actions = []
+            if auto_exec and proposed:
+                with SyncSessionLocal() as session:
+                    pending_rows = (
+                        session.query(RemediationAction)
+                        .filter_by(incident_id=inc_id, status="pending_approval")
+                        .all()
+                    )
+                    pending_ids = [
+                        (row.id, row.action_type, row.target, row.risk_level)
+                        for row in pending_rows
+                        if (row.risk_level or "low").lower() in ("low", "medium")
+                    ]
+
+                for action_id, action_type, target, _risk in pending_ids:
+                    try:
+                        RemediationExecutor.approve_action(action_id, approver="autonomous_ai_agent")
+                        exec_out = RemediationExecutor.execute_action(action_id)
+                        executed_actions.append(exec_out)
+                        now_iso = datetime.now(timezone.utc).isoformat()
+                        summary_msg = (
+                            f"Autonomously approved and executed '{action_type}' on '{target}': "
+                            f"{exec_out.get('output', 'Completed')}"
+                        )
+                        multi_agent_system._record_agent_state(
+                            "remediation_agent",
+                            {
+                                "agent_id": "remediation_agent",
+                                "agent_name": "RemediationAgent",
+                                "status": "completed",
+                                "started_at": now_iso,
+                                "completed_at": now_iso,
+                                "duration_ms": 1,
+                                "summary": summary_msg,
+                                "confidence": 0.96,
+                                "error": None,
+                            },
+                        )
+                        multi_agent_system.execution_counts_today["remediation_agent"] = (
+                            multi_agent_system.execution_counts_today.get("remediation_agent", 0) + 1
+                        )
+                        multi_agent_system._append_activity(
+                            "remediation_agent", "RemediationAgent", summary_msg, "completed"
+                        )
+                    except Exception as rem_exc:
+                        logger.warning(
+                            f"[AgenticAI] Autonomous remediation execution failed for {action_id}: {rem_exc}"
+                        )
+
+            investigation_res["autonomous_executions"] = executed_actions
             logger.info(
                 f"[AgenticAI] Autonomous triage completed for {inc_number}: "
-                f"{len(findings)} agent findings, {len(proposed)} proposed remediation(s)."
+                f"{len(findings)} agent findings, {len(proposed)} proposed, {len(executed_actions)} auto-executed."
             )
             return investigation_res
         except Exception as exc:

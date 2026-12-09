@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
+  ArrowUpRight,
+  Bot,
   Check,
   CheckCircle2,
   Cpu,
@@ -17,11 +19,13 @@ import {
   Sparkles,
   Wrench,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { AgentExecutionRecord, AgentStatusValue, Incident, RemediationAction } from '../types';
 import { PageContainer } from '../components/layout/PageContainer';
 import { PageHeader } from '../components/layout/PageHeader';
+import { MetricCard } from '../components/common/MetricCard';
 import { BadgeTone, StatusBadge } from '../components/common/StatusBadge';
 import { ErrorBanner } from '../components/common/ErrorBanner';
 import { useToast } from '../components/common/ToastContainer';
@@ -46,7 +50,7 @@ function formatStatusMeta(status: AgentStatusValue): {
     case 'running':
       return { label: 'Working', tone: 'info', barClass: 'bg-blue-600', progress: 60 };
     case 'waiting':
-      return { label: 'Approval', tone: 'ai', barClass: 'bg-violet-600', progress: 85 };
+      return { label: 'Approval Gate', tone: 'ai', barClass: 'bg-violet-600', progress: 85 };
     case 'completed':
       return { label: 'Done', tone: 'healthy', barClass: 'bg-emerald-500', progress: 100 };
     case 'failed':
@@ -54,7 +58,7 @@ function formatStatusMeta(status: AgentStatusValue): {
     case 'not_configured':
       return { label: 'Setup needed', tone: 'warning', barClass: 'bg-amber-500', progress: 0 };
     default:
-      return { label: 'Idle', tone: 'neutral', barClass: 'bg-slate-400', progress: 0 };
+      return { label: 'Autonomous Standby', tone: 'neutral', barClass: 'bg-slate-400', progress: 0 };
   }
 }
 
@@ -87,6 +91,11 @@ export const AIIntelligencePage: React.FC = () => {
     refetchInterval: isStreamingRun ? 2000 : 10000,
   });
 
+  const { data: settingsData } = useQuery({
+    queryKey: ['app-settings'],
+    queryFn: () => api.getSettings(),
+  });
+
   const { data: resources } = useQuery({
     queryKey: ['ai-resources'],
     queryFn: () => api.getResources(),
@@ -104,6 +113,23 @@ export const AIIntelligencePage: React.FC = () => {
     refetchInterval: 10000,
   });
 
+  const isAutonomous = (settingsData?.autonomous_remediation ?? 'true').toLowerCase() !== 'false';
+
+  const toggleAutonomyMutation = useMutation({
+    mutationFn: (nextVal: boolean) =>
+      api.updateSettings({ autonomous_remediation: nextVal ? 'true' : 'false' }),
+    onSuccess: (_d, nextVal) => {
+      queryClient.invalidateQueries({ queryKey: ['app-settings'] });
+      pushToast({
+        tone: 'success',
+        title: nextVal ? 'Full Autonomy Enabled' : 'Manual Approval Gate Enabled',
+        description: nextVal
+          ? 'Agents will detect, investigate, and safely execute remediations automatically.'
+          : 'Agents will pause in Needs You until an operator approves remediation.',
+      });
+    },
+  });
+
   const runLiveInvestigation = async () => {
     if (isStreamingRun) return;
     setRunError(null);
@@ -117,7 +143,7 @@ export const AIIntelligencePage: React.FC = () => {
         resource_id: targetRes,
         query: targetRes
           ? 'Full multi-agent root cause and predictive health investigation'
-          : 'Fleet-wide multi-agent telemetry & security diagnostics',
+          : 'Fleet-wide multi-agent telemetry diagnostics',
       },
       (evt) => {
         if (evt.event === 'run_started') {
@@ -350,7 +376,7 @@ export const AIIntelligencePage: React.FC = () => {
 
               {selectedAgent.limits && selectedAgent.limits.length > 0 && (
                 <div className="space-y-2 pt-3 border-t border-slate-100">
-                  <span className="cs-label block">Safety Gates &amp; Limits</span>
+                  <span className="cs-label block">Autonomy Guardrails</span>
                   <ul className="space-y-1.5 text-xs text-slate-600 list-disc pl-4">
                     {selectedAgent.limits.map((lim) => (
                       <li key={lim} className="text-[11px] leading-snug">
@@ -374,7 +400,7 @@ export const AIIntelligencePage: React.FC = () => {
                         ? `Last executed at ${formatClockTime(selectedAgent.last_run_at)}${
                             selectedAgent.duration_ms ? ` (${selectedAgent.duration_ms}ms)` : ''
                           }`
-                        : 'Awaiting first execution'}
+                        : 'Awaiting next autonomous trigger or manual run'}
                     </p>
                   </div>
                   {totalSteps > 0 && (
@@ -433,7 +459,7 @@ export const AIIntelligencePage: React.FC = () => {
                     No execution trace recorded in this session yet
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    Click Run Agent Now to execute the live LangGraph workflow against SQLite telemetry.
+                    Click Run Agent Now or wait for an autonomous alert/anomaly cycle.
                   </p>
                 </div>
               )}
@@ -455,8 +481,8 @@ export const AIIntelligencePage: React.FC = () => {
           <div className="lg:col-span-3 space-y-4">
             <div className="cs-card p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h4 className="cs-section-title">Activity</h4>
-                <StatusBadge label="SQLite Live" tone="healthy" dot />
+                <h4 className="cs-section-title">Activity Stream</h4>
+                <StatusBadge label="Live" tone="healthy" dot />
               </div>
 
               {recentActivity.length > 0 ? (
@@ -494,13 +520,13 @@ export const AIIntelligencePage: React.FC = () => {
     );
   }
 
-  // View 3: Review Queue (Human-in-the-Loop Safe Remediation Gate)
+  // View 3: Review & Action Audit Queue
   if (activeTab === 'review') {
     return (
       <PageContainer>
         <PageHeader
-          title="Review Queue"
-          description="Inspect and approve safe automated remediation steps before execution."
+          title="Remediation Review Queue"
+          description="Inspect autonomously executed actions or approve pending operator gates."
           breadcrumbs={[
             { label: 'Your AI Team', onClick: () => setActiveTab('pipeline') },
             { label: 'Review Queue' },
@@ -516,7 +542,7 @@ export const AIIntelligencePage: React.FC = () => {
                 Back to AI Team
               </button>
               <StatusBadge
-                label={`${pendingRemediations.length} awaiting approval`}
+                label={`${pendingRemediations.length} awaiting gate`}
                 tone={pendingRemediations.length > 0 ? 'ai' : 'healthy'}
               />
             </div>
@@ -576,7 +602,13 @@ export const AIIntelligencePage: React.FC = () => {
                           </div>
                           <StatusBadge
                             label={item.status.replace('_', ' ')}
-                            tone={item.status === 'pending_approval' ? 'warning' : 'neutral'}
+                            tone={
+                              item.status === 'pending_approval'
+                                ? 'warning'
+                                : item.status === 'executed'
+                                ? 'healthy'
+                                : 'neutral'
+                            }
                           />
                         </div>
                       </div>
@@ -585,7 +617,7 @@ export const AIIntelligencePage: React.FC = () => {
                 </div>
               ) : (
                 <div className="py-10 text-center text-xs text-slate-400">
-                  No remediation actions recorded yet. Proposed safe actions appear here after triage.
+                  No remediation actions recorded yet.
                 </div>
               )}
             </div>
@@ -623,10 +655,10 @@ export const AIIntelligencePage: React.FC = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                     <span className="cs-label block">Target Resource</span>
-                    <span className="font-semibold text-slate-900 mt-0.5 block">
+                    <span className="font-semibold text-slate-900 mt-0.5 block truncate">
                       {currentReviewItem.target}
                     </span>
                   </div>
@@ -634,6 +666,12 @@ export const AIIntelligencePage: React.FC = () => {
                     <span className="cs-label block">Risk Level</span>
                     <span className="font-semibold text-emerald-700 uppercase mt-0.5 block">
                       {currentReviewItem.risk_level}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <span className="cs-label block">Approved By</span>
+                    <span className="font-semibold text-slate-800 mt-0.5 block truncate">
+                      {currentReviewItem.approved_by || 'Pending'}
                     </span>
                   </div>
                 </div>
@@ -686,31 +724,43 @@ export const AIIntelligencePage: React.FC = () => {
     );
   }
 
-  // Default View: Your AI Team + Task Pipeline
-  const totalPipelineTasks =
+  // Default View: Redesigned Spacious "Your AI Team" + Autonomous "Task Pipeline"
+  const activePipelineCount =
     pipeline.queued.length +
     pipeline.workingIncidents.length +
     pipeline.activeRunSteps.length +
     pipeline.review.length +
-    pipeline.needsYou.length +
-    pipeline.doneIncidents.length +
-    pipeline.doneRemediations.length;
+    pipeline.needsYou.length;
+  const doneCount = pipeline.doneIncidents.length + pipeline.doneRemediations.length;
+  const totalPipelineTasks = activePipelineCount + doneCount;
+  const totalRunsToday = agents.reduce((acc, a) => acc + (a.tasks_today || 0), 0);
 
   return (
     <PageContainer>
       <PageHeader
         title="Your AI Team"
-        description="Inspect the 7 LangGraph agents and manage live root-cause & remediation tasks."
+        description="Autonomous multi-agent workforce detecting anomalies, synthesizing root causes via Ollama, and self-healing safe actions."
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => toggleAutonomyMutation.mutate(!isAutonomous)}
+              disabled={toggleAutonomyMutation.isPending}
+              className="cs-btn-secondary"
+              title="Toggle autonomous remediation execution vs manual operator gate"
+            >
+              <Zap className={`w-3.5 h-3.5 ${isAutonomous ? 'text-emerald-600' : 'text-amber-600'}`} />
+              <span>{isAutonomous ? 'Autonomous: ON' : 'Manual Gate'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('review')}
               className="cs-btn-secondary"
             >
               <Sparkles className="w-3.5 h-3.5 text-violet-600" />
-              <span>Review Queue</span>
-              <StatusBadge label={String(pendingRemediations.length)} tone="ai" />
+              <span>Action Log</span>
+              <StatusBadge label={String(pendingRemediations.length)} tone={pendingRemediations.length > 0 ? 'ai' : 'neutral'} />
             </button>
 
             <select
@@ -733,7 +783,7 @@ export const AIIntelligencePage: React.FC = () => {
               className="cs-btn-primary"
             >
               <Play className={`w-3.5 h-3.5 ${isStreamingRun ? 'animate-spin' : ''}`} />
-              {isStreamingRun ? 'Investigating...' : 'New Investigation'}
+              {isStreamingRun ? 'Investigating...' : 'Run Investigation'}
             </button>
           </div>
         }
@@ -747,51 +797,111 @@ export const AIIntelligencePage: React.FC = () => {
         />
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3.5">
-        {agents.map((agent) => {
-          const visual = AGENT_VISUALS[agent.agent_id] || { icon: Cpu, color: 'bg-slate-700 text-white' };
-          const AgentIcon = visual.icon;
-          const badge = formatStatusMeta(agent.status);
-          const liveStep = liveTimeline.find((e) => e.agent_id === agent.agent_id);
-          const effectiveBadge = liveStep ? formatStatusMeta(liveStep.status) : badge;
+      {/* Autonomy & Workforce KPI Overview */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <MetricCard
+          label="Execution Policy"
+          value={isAutonomous ? 'Fully Autonomous' : 'Human Gate'}
+          subtext={
+            isAutonomous
+              ? 'Auto-executes safe allowlisted fixes'
+              : 'Pauses for operator approval'
+          }
+          icon={<Zap className="w-4 h-4" />}
+          tone={isAutonomous ? 'healthy' : 'ai'}
+        />
+        <MetricCard
+          label="Specialist Workforce"
+          value={`${agents.length} Agents`}
+          subtext={`${totalRunsToday} run(s) executed today`}
+          icon={<Bot className="w-4 h-4" />}
+          tone="info"
+        />
+        <MetricCard
+          label="In-Flight Pipeline"
+          value={activePipelineCount}
+          subtext={`${pipeline.needsYou.length} awaiting gate`}
+          icon={<Activity className="w-4 h-4" />}
+          tone={activePipelineCount > 0 ? 'warning' : 'default'}
+        />
+        <MetricCard
+          label="Completed Tasks"
+          value={doneCount}
+          subtext="Resolved incidents & remediations"
+          icon={<CheckCircle2 className="w-4 h-4" />}
+          tone="healthy"
+        />
+      </div>
 
-          return (
-            <div
-              key={agent.agent_id}
-              onClick={() => setSelectedAgentId(agent.agent_id)}
-              className="cs-card-interactive p-4 flex flex-col justify-between space-y-3 group"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className={`w-8 h-8 rounded-xl ${visual.color} flex items-center justify-center shrink-0`}>
-                  <AgentIcon className="w-4 h-4" />
-                </div>
-                <StatusBadge label={effectiveBadge.label} tone={effectiveBadge.tone} dot />
-              </div>
+      {/* Redesigned Spacious Agent Roster Grid (4-col desktop — no clipped agent titles) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="cs-section-title">LangGraph Specialist Roster</h3>
+          <StatusBadge label={isStreamingRun ? 'Pipeline Running' : 'Scheduler Armed'} tone={isStreamingRun ? 'info' : 'healthy'} dot pulse={isStreamingRun} />
+        </div>
 
-              <div className="space-y-0.5 min-w-0">
-                <h3 className="text-xs font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
-                  {agent.label}
-                </h3>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {agent.role || agent.agent_name}
-                </p>
-              </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {agents.map((agent) => {
+            const visual = AGENT_VISUALS[agent.agent_id] || { icon: Cpu, color: 'bg-slate-700 text-white' };
+            const AgentIcon = visual.icon;
+            const badge = formatStatusMeta(agent.status);
+            const liveStep = liveTimeline.find((e) => e.agent_id === agent.agent_id);
+            const effectiveBadge = liveStep ? formatStatusMeta(liveStep.status) : badge;
 
-              <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500">{agent.tasks_today ?? 0} runs today</span>
-                  <span className="font-semibold text-slate-800">{effectiveBadge.progress}%</span>
+            return (
+              <div
+                key={agent.agent_id}
+                onClick={() => setSelectedAgentId(agent.agent_id)}
+                className="cs-card-interactive p-5 flex flex-col justify-between space-y-4 group"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className={`w-10 h-10 rounded-xl ${visual.color} flex items-center justify-center shrink-0`}>
+                      <AgentIcon className="w-5 h-5" />
+                    </div>
+                    <StatusBadge label={effectiveBadge.label} tone={effectiveBadge.tone} dot />
+                  </div>
+
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
+                      {agent.label}
+                    </h4>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {agent.role || agent.agent_name}
+                    </p>
+                  </div>
+
+                  {agent.summary && (
+                    <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 line-clamp-2 leading-relaxed">
+                      {agent.summary}
+                    </p>
+                  )}
                 </div>
-                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${effectiveBadge.barClass}`}
-                    style={{ width: `${effectiveBadge.progress}%` }}
-                  />
+
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>{agent.tasks_today ?? 0} runs today</span>
+                    <span className="font-mono font-semibold text-slate-800">
+                      {agent.confidence !== null && agent.confidence !== undefined
+                        ? `${Math.round(agent.confidence * 100)}% conf.`
+                        : formatClockTime(agent.last_run_at)}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${effectiveBadge.barClass}`}
+                      style={{ width: `${effectiveBadge.progress}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-end text-[11px] font-semibold text-slate-600 group-hover:text-blue-600 pt-0.5">
+                    <span>Inspect execution trace</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
 
       {latestReport && (
@@ -822,12 +932,13 @@ export const AIIntelligencePage: React.FC = () => {
         </div>
       )}
 
+      {/* Task Pipeline Kanban Board */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="cs-section-title">Task Pipeline</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              {totalPipelineTasks} task(s) in SQLite · {pipeline.needsYou.length} awaiting operator gate
+              Tracks infrastructure incidents and agent actions from detection to resolution ({totalPipelineTasks} total task(s)).
             </p>
           </div>
 
@@ -951,7 +1062,7 @@ export const AIIntelligencePage: React.FC = () => {
                 ))}
               {(pipelineFilterAgent === 'remediations' || pipeline.review.length === 0) && (
                 <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-white text-center text-[11px] text-slate-400">
-                  No completed RCA waiting
+                  No RCA awaiting review
                 </div>
               )}
             </div>
@@ -1000,7 +1111,7 @@ export const AIIntelligencePage: React.FC = () => {
                 ))}
               {(pipelineFilterAgent === 'incidents' || pipeline.needsYou.length === 0) && (
                 <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-white text-center text-[11px] text-slate-400">
-                  No pending approvals
+                  {isAutonomous ? 'Autonomous execution active' : 'No pending approvals'}
                 </div>
               )}
             </div>
@@ -1011,7 +1122,7 @@ export const AIIntelligencePage: React.FC = () => {
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-semibold text-emerald-700">Done</span>
               <StatusBadge
-                label={String(pipeline.doneIncidents.length + pipeline.doneRemediations.length)}
+                label={String(doneCount)}
                 tone="healthy"
               />
             </div>
@@ -1034,7 +1145,10 @@ export const AIIntelligencePage: React.FC = () => {
                     {act.action_type} ({act.target})
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <StatusBadge label="Remediation" tone="healthy" />
+                    <StatusBadge
+                      label={act.approved_by === 'autonomous_ai_agent' ? 'Autonomous AI' : 'Operator'}
+                      tone="healthy"
+                    />
                     <span className="text-emerald-700 font-medium flex items-center gap-0.5">
                       <Check className="w-3 h-3" />
                       {act.status}
@@ -1042,7 +1156,7 @@ export const AIIntelligencePage: React.FC = () => {
                   </div>
                 </div>
               ))}
-              {pipeline.doneIncidents.length === 0 && pipeline.doneRemediations.length === 0 && (
+              {doneCount === 0 && (
                 <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-white text-center text-[11px] text-slate-400">
                   No resolved items yet
                 </div>

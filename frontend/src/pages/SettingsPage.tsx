@@ -35,6 +35,7 @@ export const SettingsPage: React.FC = () => {
     alert_interval_seconds: '60',
     ollama_base_url: 'http://127.0.0.1:11434',
     ollama_model: 'llama3.2',
+    autonomous_remediation: 'true',
     data_retention_days: '30',
   });
 
@@ -257,6 +258,21 @@ export const SettingsPage: React.FC = () => {
               </select>
               <span className="text-[11px] text-slate-400 mt-1 block">
                 Used for AI Assistant chat, incident RCA, and capacity explanations
+              </span>
+            </div>
+
+            <div className="md:col-span-2 pt-2 border-t border-slate-100">
+              <label className="cs-label block mb-1.5">Autonomous Remediation Policy</label>
+              <select
+                value={form.autonomous_remediation}
+                onChange={(e) => setForm({ ...form, autonomous_remediation: e.target.value })}
+                className="cs-select w-full md:w-96"
+              >
+                <option value="true">Fully Autonomous (Auto-execute safe allowlisted fixes)</option>
+                <option value="false">Manual Gate (Wait for operator approval in Review Queue)</option>
+              </select>
+              <span className="text-[11px] text-slate-400 mt-1 block">
+                When enabled, the AI team automatically restarts crashed containers and resolves verified incidents.
               </span>
             </div>
           </div>
