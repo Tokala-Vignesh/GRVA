@@ -19,7 +19,7 @@
 
 - **100% Local-First Control Plane**: All telemetry, incidents, investigation traces, preferences, and encrypted credentials stay strictly on your machine in SQLite WAL (`cloudsentinel.db`), `langgraph.db`, and your OS native keyring — zero telemetry SaaS accounts required.
 - **14 Cloud, PaaS, Container & Infrastructure Connectors**:
-  - **Hyperscale Clouds**: Amazon Web Services (AWS EC2 / CloudWatch / Cost Explorer), Google Cloud Platform (GCP Compute Engine / Cloud Monitoring), Microsoft Azure (Azure VMs / Azure Monitor), Oracle Cloud Infrastructure (OCI)
+  - **Hyperscale Clouds**: Amazon Web Services (AWS EC2 / CloudWatch / S3), Google Cloud Platform (GCP Compute Engine / Cloud Monitoring), Microsoft Azure (Azure VMs / Azure Monitor), Oracle Cloud Infrastructure (OCI)
   - **Developer & VPS**: DigitalOcean, Hetzner Cloud
   - **PaaS & Managed Backends**: Render, Supabase (PostgreSQL activity, SQL queries, storage & API telemetry), Cloudflare, Vercel, Fly.io
   - **Containers & Servers**: Docker Engine (TCP, Unix socket, and Windows Named Pipe support with live container restart remediation), Kubernetes Clusters, Private Linux / Bare-Metal via Prometheus Node Exporter
@@ -28,7 +28,7 @@
   - **Continuous & On-Demand Detection**: Evaluates CPU/memory thresholds, multivariate Scikit-learn **Isolation Forest** anomalies, linear time-to-exhaustion forecasts, and real **Docker container exit/OOM crashes**.
   - **Autonomous 7-Agent Investigation**: Automatically dispatches a LangGraph supervisor coordinating `Monitoring`, `Anomaly Detection`, `Predictive Analysis`, `Log Analysis`, `Security Intelligence`, Ollama-assisted `Root Cause Analysis`, and `Recommendation & Remediation` agents whenever new incidents arise.
   - **Human-in-the-Loop Safe Execution**: Queues verified low-risk remediation proposals (`restart_container`, `restart_service`, `recommend_resize`, `send_notification`) for explicit operator approval before execution and incident closure.
-- **Unified Enterprise White Design System**: Consistent light-mode SaaS dashboard styling across Overview, Resource Inventory, Projects Explorer, AI Team, AI Assistant, Task Pipeline, Cloud Connections, Cost Analytics, Reports, and Settings.
+- **Unified Enterprise White Design System**: Consistent light-mode SaaS dashboard styling across Overview, Resource Inventory, Projects Explorer, AI Team, AI Assistant, Task Pipeline, Cloud Connections, Reports, and Settings.
 
 ---
 
@@ -42,7 +42,7 @@ flowchart TB
     end
 
     subgraph Frontend["Frontend (React 18 + Vite + TypeScript + Tailwind CSS)"]
-        UI["Unified White Design System<br/>• Overview Dashboard & Resource Inventory<br/>• Projects Explorer & Per-Project Workspaces<br/>• Your AI Team, AI Assistant & Task Pipeline<br/>• Cloud Connections, Cost Analytics, Reports & Settings"]
+        UI["Unified White Design System<br/>• Overview Dashboard & Resource Inventory<br/>• Projects Explorer & Per-Project Workspaces<br/>• Your AI Team, AI Assistant & Task Pipeline<br/>• Cloud Connections, Reports & Settings"]
     end
 
     subgraph Backend["Local Python Backend (FastAPI + Uvicorn)"]
@@ -163,6 +163,7 @@ npm run build:ts --prefix desktop
 
 ## Documentation Index
 
+- [AI Agents Architecture Guide (What, Why & How)](docs/ai-agents.md)
 - [What is Task Pipeline? (Autonomous Workflow Guide)](docs/task-pipeline.md)
 - [UI Screens & Design System Guide](UI_SCREENS.md)
 - [Architecture Specification](ARCHITECTURE.md)

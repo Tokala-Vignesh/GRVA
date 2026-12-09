@@ -7,7 +7,6 @@ import {
   FolderKanban,
   BrainCircuit,
   AlertTriangle,
-  DollarSign,
   FileSpreadsheet,
   BotMessageSquare,
   Settings,
@@ -61,7 +60,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeIncidentsCount = 0 }) =>
       groupName: 'Governance & Cloud',
       items: [
         { name: 'Cloud Connections', path: '/connections', icon: CloudCog },
-        { name: 'Cost Analytics', path: '/costs', icon: DollarSign },
         { name: 'Reports', path: '/reports', icon: FileSpreadsheet },
         { name: 'Settings', path: '/settings', icon: Settings },
       ],

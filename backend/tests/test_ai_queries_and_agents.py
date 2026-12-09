@@ -315,6 +315,19 @@ def test_streaming_chat_402_still_returns_running_services_and_query_aware_agent
         mon_ag = next(a for a in status_data["agents"] if a["agent_id"] == "monitoring_agent")
         assert mon_ag["tasks_today"] >= 1
         assert "running" in (mon_ag["summary"] or "").lower()
+        # Verify running one individual agent executes ONLY that agent, not all 7
+        before_sec = next(a["tasks_today"] for a in client.get("/api/v1/ai/agents/status", headers=headers).json()["agents"] if a["agent_id"] == "security_agent")
+        before_log = next(a["tasks_today"] for a in client.get("/api/v1/ai/agents/status", headers=headers).json()["agents"] if a["agent_id"] == "log_agent")
+        single_resp = client.post("/api/v1/ai/agents/security_agent/run", json={}, headers=headers)
+        assert single_resp.status_code == 200
+        single_data = single_resp.json()
+        assert single_data["agent_id"] == "security_agent"
+        assert single_data["execution"]["agent_id"] == "security_agent"
+        after_status = client.get("/api/v1/ai/agents/status", headers=headers).json()["agents"]
+        after_sec = next(a["tasks_today"] for a in after_status if a["agent_id"] == "security_agent")
+        after_log = next(a["tasks_today"] for a in after_status if a["agent_id"] == "log_agent")
+        assert after_sec == before_sec + 1
+        assert after_log == before_log  # Other agents must NOT run when security_agent runs manually!
     finally:
         _cleanup_fixture(conn_ids, res_ids)
         multi_agent_system.latest_run_timeline = []

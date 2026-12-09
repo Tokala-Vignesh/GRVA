@@ -16,7 +16,6 @@ import {
   Lightbulb,
   Loader2,
   Play,
-  RefreshCw,
   RotateCcw,
   Search,
   Shield,
@@ -126,56 +125,86 @@ export const AIIntelligencePage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'pipeline' | 'review'>('pipeline');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [agentStatusFilter, setAgentStatusFilter] = useState<'all' | 'active' | 'done' | 'standby'>('all');
-  const [targetResourceId, setTargetResourceId] = useState<string>('');
   const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'pending' | 'resolved'>('all');
   const [pipelineFilterAgent, setPipelineFilterAgent] = useState<string>('all');
   const [liveTimeline, setLiveTimeline] = useState<AgentExecutionRecord[]>([]);
   const [latestReport, setLatestReport] = useState<any>(null);
   const [isStreamingRun, setIsStreamingRun] = useState(false);
+  const [runningAgentId, setRunningAgentId] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
 
   const {
     data: agentsStatus,
-    isFetching: isFetchingAgents,
     refetch: refetchAgentsStatus,
   } = useQuery({
     queryKey: ['ai-agents-status'],
     queryFn: () => api.getAgentsStatus(),
-    refetchInterval: isStreamingRun ? 2000 : 10000,
+    refetchInterval: isStreamingRun || runningAgentId ? 2000 : 10000,
   });
 
-  const { data: resources } = useQuery({
-    queryKey: ['ai-resources'],
-    queryFn: () => api.getResources(),
-  });
-
-  const { data: incidents, refetch: refetchIncidents } = useQuery({
+  const { data: incidents } = useQuery({
     queryKey: ['ai-incidents'],
     queryFn: () => api.getIncidents(),
     refetchInterval: 10000,
   });
 
-  const { data: remediations, refetch: refetchRemediations } = useQuery({
+  const { data: remediations } = useQuery({
     queryKey: ['ai-remediations'],
     queryFn: () => api.getRemediationActions(),
     refetchInterval: 10000,
   });
 
+  const runIndividualAgent = async (agentId: string, label?: string) => {
+    if (isStreamingRun || runningAgentId) return;
+    setRunError(null);
+    setRunningAgentId(agentId);
+    try {
+      const res = await api.runSingleAgent(agentId, {
+        query: `Manual single-agent diagnostic run (${label || agentId})`,
+      });
+      if (res?.execution) {
+        setLiveTimeline((prev) =>
+          prev.some((e) => e.agent_id === agentId)
+            ? prev.map((e) => (e.agent_id === agentId ? { ...e, ...res.execution } : e))
+            : [res.execution]
+        );
+      }
+      setLatestReport({
+        thread_id: res?.thread_id || agentId,
+        resource_context: { resource_name: label || res?.agent_name || agentId },
+        confidence: res?.finding?.confidence ?? res?.execution?.confidence ?? 0.9,
+        root_cause:
+          res?.root_cause_analysis ||
+          res?.finding?.summary ||
+          res?.execution?.summary ||
+          `${label || agentId} executed manually.`,
+        recommendations: res?.recommendations || [],
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai-agents-status'] });
+      pushToast({
+        tone: 'success',
+        title: `${label || agentId} executed`,
+        description: res?.execution?.summary || 'Single specialist agent completed cleanly.',
+      });
+    } catch (err: any) {
+      const msg = err?.message || `Failed to run ${label || agentId}.`;
+      setRunError(msg);
+      pushToast({ tone: 'error', title: 'Agent run failed', description: msg });
+    } finally {
+      setRunningAgentId(null);
+    }
+  };
+
   const runLiveInvestigation = async () => {
-    if (isStreamingRun) return;
+    if (isStreamingRun || runningAgentId) return;
     setRunError(null);
     setIsStreamingRun(true);
     setLiveTimeline([]);
 
-    const targetRes = targetResourceId || undefined;
-
     await api.investigateAIStream(
       {
-        resource_id: targetRes,
-        query: targetRes
-          ? 'Full multi-agent root cause and predictive health investigation'
-          : 'Fleet-wide multi-agent telemetry diagnostics',
+        query: 'Fleet-wide multi-agent telemetry diagnostics',
       },
       (evt) => {
         if (evt.event === 'run_started') {
@@ -228,8 +257,7 @@ export const AIIntelligencePage: React.FC = () => {
       async () => {
         try {
           const res = await api.investigateAI({
-            resource_id: targetRes,
-            query: 'Full multi-agent root cause and predictive health investigation',
+            query: 'Fleet-wide multi-agent telemetry diagnostics',
           });
           setLiveTimeline(res.agent_executions || []);
           setLatestReport(res.structured_report || null);
@@ -370,12 +398,12 @@ export const AIIntelligencePage: React.FC = () => {
               <StatusBadge label={badge.label} tone={badge.tone} dot />
               <button
                 type="button"
-                onClick={runLiveInvestigation}
-                disabled={isStreamingRun}
+                onClick={() => runIndividualAgent(selectedAgent.agent_id, selectedAgent.label)}
+                disabled={isStreamingRun || runningAgentId !== null}
                 className="cs-btn-primary"
               >
-                <Play className={`w-3.5 h-3.5 ${isStreamingRun ? 'animate-spin' : ''}`} />
-                {isStreamingRun ? 'Running Pipeline...' : 'Run Agent Now'}
+                <Play className={`w-3.5 h-3.5 ${runningAgentId === selectedAgent.agent_id ? 'animate-spin' : ''}`} />
+                {runningAgentId === selectedAgent.agent_id ? 'Running Agent...' : 'Run Agent Now'}
               </button>
             </div>
           }
@@ -799,55 +827,17 @@ export const AIIntelligencePage: React.FC = () => {
     <PageContainer>
       <PageHeader
         title="Your AI Team"
-        description="Select any autonomous agent to inspect its live execution trace, telemetry analysis, and automated task pipeline."
+        description="Run the full fleet investigation pipeline or execute any specialist agent individually."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                refetchAgentsStatus();
-                refetchIncidents();
-                refetchRemediations();
-              }}
-              disabled={isFetchingAgents}
-              className="cs-btn-secondary"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isFetchingAgents ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('review')}
-              className="cs-btn-secondary"
-            >
-              <Wrench className="w-3.5 h-3.5 text-slate-600" />
-              <span>Action Log ({allRemediations.length})</span>
-            </button>
-
-            <select
-              value={targetResourceId}
-              onChange={(e) => setTargetResourceId(e.target.value)}
-              className="cs-select max-w-[220px]"
-            >
-              <option value="">All Connected Clouds</option>
-              {(resources || []).map((r) => (
-                <option key={r.id} value={r.id}>
-                  [{r.provider.toUpperCase()}] {r.resource_name}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={runLiveInvestigation}
-              disabled={isStreamingRun}
-              className="cs-btn-primary"
-            >
-              <Play className={`w-3.5 h-3.5 ${isStreamingRun ? 'animate-spin' : ''}`} />
-              {isStreamingRun ? 'Investigating...' : 'Run Investigation'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={runLiveInvestigation}
+            disabled={isStreamingRun || runningAgentId !== null}
+            className="cs-btn-primary"
+          >
+            <Play className={`w-3.5 h-3.5 ${isStreamingRun ? 'animate-spin' : ''}`} />
+            {isStreamingRun ? 'Investigating...' : 'Run Investigation'}
+          </button>
         }
       />
 
@@ -1040,9 +1030,18 @@ export const AIIntelligencePage: React.FC = () => {
                 </div>
 
                 <div className="px-5 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-slate-500">
-                    {agent.total_tasks ?? 0} total execution(s)
-                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      runIndividualAgent(agent.agent_id, agent.label);
+                    }}
+                    disabled={isStreamingRun || runningAgentId !== null}
+                    className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-800 transition-colors disabled:opacity-50"
+                  >
+                    <Play className={`w-3 h-3 text-blue-600 ${runningAgentId === agent.agent_id ? 'animate-spin' : ''}`} />
+                    {runningAgentId === agent.agent_id ? 'Running...' : 'Run Agent'}
+                  </button>
 
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900 group-hover:text-blue-700">
                     Open Trace

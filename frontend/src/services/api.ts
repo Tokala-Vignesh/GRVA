@@ -115,14 +115,6 @@ class ApiService {
     return this.request<any>('/monitoring/security/sync', { method: 'POST' });
   }
 
-  public getCosts(): Promise<{ total_spend: number; currency: string; by_provider: Record<string, number>; records: any[] }> {
-    return this.request<any>('/monitoring/costs');
-  }
-
-  public syncCosts(): Promise<{ status: string; records_ingested: number; diagnostics: string[] }> {
-    return this.request<any>('/monitoring/costs/sync', { method: 'POST' });
-  }
-
   // Connections
   public getConnections(): Promise<CloudConnection[]> {
     return this.request<CloudConnection[]>('/connections');
@@ -388,6 +380,20 @@ class ApiService {
 
   public getAgentsStatus(): Promise<AgentsStatusResponse> {
     return this.request<AgentsStatusResponse>('/ai/agents/status');
+  }
+
+  public runSingleAgent(
+    agentId: string,
+    data?: {
+      incident_id?: string;
+      resource_id?: string;
+      query?: string;
+    }
+  ): Promise<any> {
+    return this.request<any>(`/ai/agents/${encodeURIComponent(agentId)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(data || {}),
+    });
   }
 
   public investigateAI(data: {

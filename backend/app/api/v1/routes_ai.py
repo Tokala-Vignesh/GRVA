@@ -827,6 +827,19 @@ async def get_agents_status():
     """Return actual backend execution status for all 7 domain agents."""
     return multi_agent_system.get_agents_status()
 
+@router.post("/agents/{agent_id}/run")
+async def run_single_ai_agent(agent_id: str, payload: Optional[AIInvestigateRequest] = None):
+    """Run one specific domain agent manually without executing the remaining agents."""
+    try:
+        return multi_agent_system.run_single_agent(
+            agent_id=agent_id,
+            incident_id=payload.incident_id if payload else None,
+            resource_id=payload.resource_id if payload else None,
+            user_query=payload.query if payload else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
 @router.post("/investigate")
 async def trigger_ai_investigation(payload: AIInvestigateRequest):
     """Run full LangGraph multi-agent investigation."""

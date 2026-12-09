@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 from app.database.session import get_db
 from app.security.auth import verify_token
-from app.models.entities import CloudConnection, CloudResource, InfrastructureMetric, Alert, Incident, SecurityEvent, CostRecord
+from app.models.entities import CloudConnection, CloudResource, InfrastructureMetric, Alert, Incident, SecurityEvent
 from app.credentials.vault import vault
 from app.services.ollama_service import ollama_service
 from app.workers.scheduler import worker
@@ -174,40 +174,3 @@ async def get_security_events(limit: int = Query(default=50, ge=1, le=200), db: 
 async def sync_security_events():
     """Scan connected clouds for real security/advisor/audit events."""
     return await run_in_threadpool(worker.sync_security_events)
-
-
-@router.get("/costs")
-async def get_cost_records(db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(CostRecord).order_by(desc(CostRecord.billing_period_start)))
-    records = res.scalars().all()
-    by_provider = {}
-    total_spend = 0.0
-    items = []
-    for rec in records:
-        amt = float(rec.amount or 0.0)
-        total_spend += amt
-        prov = (rec.provider or "unknown").lower()
-        by_provider[prov] = round(by_provider.get(prov, 0.0) + amt, 4)
-        items.append({
-            "id": rec.id,
-            "connection_id": rec.connection_id,
-            "provider": rec.provider,
-            "service_name": rec.service_name,
-            "region": rec.region,
-            "amount": round(amt, 4),
-            "currency": rec.currency,
-            "billing_period_start": rec.billing_period_start.isoformat() if rec.billing_period_start else None,
-            "billing_period_end": rec.billing_period_end.isoformat() if rec.billing_period_end else None,
-        })
-    return {
-        "total_spend": round(total_spend, 2),
-        "currency": records[0].currency if records else "USD",
-        "by_provider": by_provider,
-        "records": items,
-    }
-
-
-@router.post("/costs/sync")
-async def sync_cost_records():
-    """On-demand billing sync calling connector.collect_costs without continuous polling."""
-    return await run_in_threadpool(worker.sync_costs)

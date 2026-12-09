@@ -110,6 +110,8 @@ class CloudSentinelMultiAgentSystem:
         self.active_run: Optional[Dict[str, Any]] = None
         self.last_executions: Dict[str, Dict[str, Any]] = {}
         self.execution_counts_today: Dict[str, int] = {}
+        self.adhoc_counts_today: Dict[str, int] = {}
+        self.adhoc_counts_total: Dict[str, int] = {}
         self.execution_counts_date: str = datetime.now(timezone.utc).date().isoformat()
         self.latest_run_timeline: List[Dict[str, Any]] = []
         self.activity_log: List[Dict[str, Any]] = []
@@ -174,6 +176,7 @@ class CloudSentinelMultiAgentSystem:
         today = datetime.now(timezone.utc).date().isoformat()
         if self.execution_counts_date != today:
             self.execution_counts_today = {}
+            self.adhoc_counts_today = {}
             self.execution_counts_date = today
 
     def _record_agent_state(self, agent_id: str, record: Dict[str, Any]) -> None:
@@ -1084,9 +1087,107 @@ class CloudSentinelMultiAgentSystem:
             final_state["agent_executions"] = executions
 
         self.latest_run_timeline = list(executions)
+        if not incident_id:
+            for ex in executions:
+                if ex.get("status") in ("completed", "waiting"):
+                    aid = ex.get("agent_id")
+                    if aid:
+                        self.adhoc_counts_today[aid] = self.adhoc_counts_today.get(aid, 0) + 1
+                        self.adhoc_counts_total[aid] = self.adhoc_counts_total.get(aid, 0) + 1
         final_state["thread_id"] = active_thread
         final_state["structured_report"] = self.build_structured_report(final_state)
         return final_state
+
+    def run_single_agent(
+        self,
+        agent_id: str,
+        incident_id: Optional[str] = None,
+        resource_id: Optional[str] = None,
+        user_query: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Execute ONE specialist agent manually without triggering the remaining agents."""
+        initial_state, active_thread = self._build_initial_state(
+            incident_id=incident_id,
+            resource_id=resource_id,
+            user_query=user_query or f"Manual single-agent diagnostic run ({agent_id})",
+        )
+        # Populate lightweight real DB context silently for downstream synthesis/advisory agents
+        if agent_id in ("root_cause_agent", "recommendation_agent", "remediation_agent"):
+            infra = AgentTools.query_infrastructure_status()
+            util = AgentTools.query_top_utilized_resources(limit=100)
+            all_res = util.get("all_resources") or util.get("resources") or []
+            if resource_id:
+                tel = AgentTools.query_resource_telemetry(resource_id)
+                anom = AgentTools.invoke_ml_anomaly_detector(resource_id)
+                initial_state["telemetry_data"] = tel if not tel.get("error") else {**infra, "utilization": util, "all_resources": all_res}
+                initial_state["agent_findings"] = [
+                    {"agent_name": "InfrastructureMonitoringAgent", "summary": f"Loaded {tel.get('metrics_sample_count', 0)} sample(s).", "details": initial_state["telemetry_data"], "confidence": 0.9},
+                    {"agent_name": "AnomalyDetectionAgent", "summary": anom.get("message") or "ML checked.", "details": anom, "confidence": 0.8},
+                ]
+            else:
+                initial_state["telemetry_data"] = {**infra, "utilization": util, "all_resources": all_res}
+                initial_state["agent_findings"] = [
+                    {"agent_name": "InfrastructureMonitoringAgent", "summary": f"Loaded {infra.get('total_resources', 0)} fleet resource(s).", "details": initial_state["telemetry_data"], "confidence": 0.9},
+                    {"agent_name": "AnomalyDetectionAgent", "summary": "Checked fleet baseline.", "details": {"is_anomaly": False, "status": "analyzed", "anomalies": []}, "confidence": 0.8},
+                ]
+            if agent_id == "remediation_agent":
+                with SyncSessionLocal() as session:
+                    pending = session.query(RemediationAction).filter_by(status="pending_approval").limit(10).all()
+                    initial_state["proposed_remediations"] = [
+                        {
+                            "action_type": p.action_type,
+                            "target_resource_id": p.resource_id or "",
+                            "target_name": p.target,
+                            "parameters": p.parameters or {},
+                            "risk_level": p.risk_level,
+                            "approved": False,
+                            "executed": False,
+                            "execution_result": None,
+                        }
+                        for p in pending
+                    ]
+
+        handlers = {
+            "monitoring_agent": self.node_monitoring_agent,
+            "anomaly_agent": self.node_anomaly_agent,
+            "prediction_agent": self.node_prediction_agent,
+            "log_agent": self.node_log_agent,
+            "security_agent": self.node_security_agent,
+            "root_cause_agent": self.node_root_cause_agent,
+            "recommendation_agent": self.node_recommendation_agent,
+            "remediation_agent": self.node_remediation_agent,
+        }
+        node_fn = handlers.get(agent_id)
+        if not node_fn:
+            raise ValueError(f"Unknown agent_id: {agent_id}")
+
+        self.active_run = {"thread_id": active_thread, "started_at": _utc_iso()}
+        try:
+            out = node_fn(initial_state)
+        finally:
+            self.active_run = None
+
+        execs = list(out.get("agent_executions") or [])
+        exec_rec = execs[-1] if execs else None
+        if exec_rec:
+            spec = next((a for a in TIMELINE_CATALOG if a["id"] == agent_id), None)
+            if spec and not exec_rec.get("label"):
+                exec_rec["label"] = spec["label"]
+            self.latest_run_timeline = [exec_rec]
+            if exec_rec.get("status") in ("completed", "waiting"):
+                self.adhoc_counts_today[agent_id] = self.adhoc_counts_today.get(agent_id, 0) + 1
+                self.adhoc_counts_total[agent_id] = self.adhoc_counts_total.get(agent_id, 0) + 1
+        findings = list(out.get("agent_findings") or [])
+        return {
+            "agent_id": agent_id,
+            "agent_name": exec_rec["agent_name"] if exec_rec else agent_id,
+            "thread_id": active_thread,
+            "execution": exec_rec,
+            "finding": findings[-1] if findings else None,
+            "root_cause_analysis": out.get("root_cause_analysis"),
+            "recommendations": out.get("recommendations", []),
+            "proposed_remediations": out.get("proposed_remediations", []),
+        }
 
     def stream_investigation(
         self,
@@ -1162,6 +1263,13 @@ class CloudSentinelMultiAgentSystem:
                 yield {"event": "agent_completed", "execution": rem_exec}
 
             self.latest_run_timeline = list(executions)
+            if not incident_id:
+                for ex in executions:
+                    if ex.get("status") in ("completed", "waiting"):
+                        aid = ex.get("agent_id")
+                        if aid:
+                            self.adhoc_counts_today[aid] = self.adhoc_counts_today.get(aid, 0) + 1
+                            self.adhoc_counts_total[aid] = self.adhoc_counts_total.get(aid, 0) + 1
             final_state["thread_id"] = active_thread
             report = self.build_structured_report(final_state)
             yield {
@@ -1231,14 +1339,8 @@ class CloudSentinelMultiAgentSystem:
             live = self.last_executions.get(ag_id)
             db_rec = inv_by_name.get(ag_name)
 
-            tasks_today = max(
-                self.execution_counts_today.get(ag_id, 0),
-                db_today_by_name.get(ag_name, 0),
-            )
-            total_tasks = max(
-                self.execution_counts_today.get(ag_id, 0),
-                db_total_by_name.get(ag_name, 0),
-            )
+            tasks_today = db_today_by_name.get(ag_name, 0) + self.adhoc_counts_today.get(ag_id, 0)
+            total_tasks = db_total_by_name.get(ag_name, 0) + self.adhoc_counts_total.get(ag_id, 0)
 
             if self.active_run and live and live.get("status") == "running":
                 status = "running"

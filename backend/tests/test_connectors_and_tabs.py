@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.core.config import settings
 from app.database.session import SyncSessionLocal
-from app.models.entities import CloudConnection, CloudResource, InfrastructureMetric, SecurityEvent, CostRecord
+from app.models.entities import CloudConnection, CloudResource, InfrastructureMetric, SecurityEvent
 from app.metrics.prometheus_parser import parse_prometheus_node_metrics
 from app.metrics.normalizer import DiscoveredResource
 from app.cloud.supabase.connector import SupabaseConnector
@@ -229,10 +229,6 @@ def test_monitoring_collect_security_costs_reports_settings_and_windows():
         session.add(InfrastructureMetric(
             resource_id=res_id, timestamp=now - timedelta(hours=3), cpu_usage_percent=12.0, memory_usage_percent=40.0, source="supabase_prometheus"
         ))
-        session.add(CostRecord(
-            connection_id=conn_id, provider="aws", service_name="AmazonEC2", region="us-east-1",
-            amount=1.25, currency="USD", billing_period_start=now - timedelta(days=1), billing_period_end=now
-        ))
         session.add(SecurityEvent(
             provider="supabase", event_name="TabTestRLSWarning", severity="medium", actor="advisor", occurred_at=now
         ))
@@ -257,13 +253,8 @@ def test_monitoring_collect_security_costs_reports_settings_and_windows():
         assert sec.status_code == 200
         assert any(e["event_name"] == "TabTestRLSWarning" for e in sec.json()["events"])
 
-        # 4. Costs endpoint + on-demand sync
-        costs = client.get("/api/v1/monitoring/costs", headers=headers)
-        assert costs.status_code == 200
-        assert costs.json()["total_spend"] >= 1.25
-
-        # 5. Export reports (PDF & JSON including security_events + download endpoint)
-        for fmt in ("pdf", "csv", "json"):
+        # 4. Export reports (PDF, CSV, JSON, MD including security_events + download endpoint)
+        for fmt in ("pdf", "csv", "json", "md"):
             exp = client.post("/api/v1/reports/export", json={"report_type": "security_events", "format": fmt}, headers=headers)
             assert exp.status_code == 200
             exp_data = exp.json()
@@ -280,7 +271,6 @@ def test_monitoring_collect_security_costs_reports_settings_and_windows():
     finally:
         with SyncSessionLocal() as session:
             session.query(InfrastructureMetric).filter_by(resource_id=res_id).delete()
-            session.query(CostRecord).filter_by(connection_id=conn_id).delete()
             session.query(SecurityEvent).filter_by(event_name="TabTestRLSWarning").delete()
             session.query(CloudResource).filter_by(id=res_id).delete()
             session.query(CloudConnection).filter_by(id=conn_id).delete()

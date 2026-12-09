@@ -1,35 +1,37 @@
-import React, { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { Check, Download, FileCode, FileSpreadsheet, FileText } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Check, Download, FileCode, FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
 import { PageContainer } from '../components/layout/PageContainer';
 import { PageHeader } from '../components/layout/PageHeader';
 import { ErrorBanner } from '../components/common/ErrorBanner';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { LoadingState } from '../components/common/LoadingState';
 import { useToast } from '../components/common/ToastContainer';
 
 const REPORT_CATEGORIES = [
   {
     id: 'infrastructure_health',
     label: 'Infrastructure Health',
-    desc: 'Connected compute nodes, synchronization health states, and telemetry coverage.',
+    desc: 'Connected cloud platforms, resource statuses, regions, and telemetry inventory.',
   },
   {
     id: 'incidents',
     label: 'Incidents Summary',
-    desc: 'Detected infrastructure anomalies, root-cause findings, and remediation records.',
+    desc: 'Detected infrastructure anomalies, root-cause findings, and remediation statuses.',
   },
   {
     id: 'security_events',
     label: 'Compliance & Audit Log',
-    desc: 'Platform audit trails, policy compliance checks, and access change history.',
+    desc: 'Platform security events, advisor checks, and audit trail history.',
   },
 ];
 
 const EXPORT_FORMATS = [
   { id: 'pdf', label: 'PDF Document (.pdf)', icon: FileText },
   { id: 'csv', label: 'CSV Spreadsheet (.csv)', icon: FileSpreadsheet },
-  { id: 'json', label: 'Raw JSON (.json)', icon: FileCode },
+  { id: 'json', label: 'JSON Data (.json)', icon: FileCode },
+  { id: 'md', label: 'Markdown (.md)', icon: FileText },
 ];
 
 export const ReportsPage: React.FC = () => {
@@ -39,14 +41,30 @@ export const ReportsPage: React.FC = () => {
   const [exportResult, setExportResult] = useState<any>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  const {
+    data: previewData,
+    isLoading: isLoadingPreview,
+    isFetching: isRefreshingPreview,
+    refetch: refetchPreview,
+  } = useQuery({
+    queryKey: ['report-preview', reportType],
+    queryFn: () => api.getReport(reportType),
+  });
+
   const exportMutation = useMutation({
-    mutationFn: () => api.exportReport(reportType, format),
+    mutationFn: async () => {
+      const data = await api.exportReport(reportType, format);
+      if (data?.filename) {
+        await api.downloadReportFile(data.filename);
+      }
+      return data;
+    },
     onSuccess: (data) => {
       setExportError(null);
       setExportResult(data);
       pushToast({
         tone: 'success',
-        title: 'Report exported',
+        title: 'Report exported & downloaded',
         description: data?.filename ? `Saved ${data.filename}` : 'Report generated successfully.',
       });
     },
@@ -61,11 +79,38 @@ export const ReportsPage: React.FC = () => {
     },
   });
 
+  const previewRows = useMemo(() => {
+    if (!previewData) return [];
+    if (reportType === 'infrastructure_health') return previewData.resources || [];
+    if (reportType === 'incidents') return previewData.incidents || [];
+    return previewData.security_events || [];
+  }, [previewData, reportType]);
+
+  const summaryEntries = useMemo(() => {
+    const raw = previewData?.summary;
+    if (!raw || typeof raw !== 'object') return [];
+    return Object.entries(raw).map(([key, val]) => ({
+      label: key.replace(/_/g, ' '),
+      value: typeof val === 'object' ? JSON.stringify(val) : String(val),
+    }));
+  }, [previewData]);
+
   return (
-    <PageContainer maxWidth="narrow">
+    <PageContainer>
       <PageHeader
         title="Reports"
-        description="Generate verifiable infrastructure, incident, and compliance exports from live SQLite telemetry."
+        description="Generate, preview, and download verifiable infrastructure, incident, and compliance exports in PDF, CSV, JSON, or Markdown."
+        actions={
+          <button
+            type="button"
+            onClick={() => refetchPreview()}
+            disabled={isRefreshingPreview}
+            className="cs-btn-secondary"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingPreview ? 'animate-spin' : ''}`} />
+            Refresh Preview
+          </button>
+        }
       />
 
       <div className="cs-card p-6 space-y-6">
@@ -78,7 +123,10 @@ export const ReportsPage: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setReportType(item.id)}
+                  onClick={() => {
+                    setReportType(item.id);
+                    setExportResult(null);
+                  }}
                   className={`p-4 rounded-xl border text-left transition ${
                     active
                       ? 'bg-slate-50 border-slate-900 ring-1 ring-slate-900 shadow-xs'
@@ -123,7 +171,7 @@ export const ReportsPage: React.FC = () => {
 
         <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap">
           <span className="text-xs text-slate-500">
-            Exports reflect current database records without fabricated metrics.
+            All formats (PDF, CSV, JSON, Markdown) export directly from SQLite telemetry without fabricated data.
           </span>
           <button
             type="button"
@@ -149,7 +197,9 @@ export const ReportsPage: React.FC = () => {
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 font-semibold text-emerald-800">
                 <Check className="w-4 h-4 text-emerald-600" />
-                <span>Report Generated Successfully</span>
+                <span>
+                  Report Exported ({String(exportResult.format || format).toUpperCase()})
+                </span>
               </div>
               {exportResult.filename && (
                 <button
@@ -158,18 +208,77 @@ export const ReportsPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Save Copy
+                  Download Again
                 </button>
               )}
             </div>
             <p className="text-[11px] font-mono break-all text-emerald-800">
               File saved to: {exportResult.file_path || exportResult.filename}
             </p>
-            {exportResult.data && (
-              <pre className="mt-2 max-h-56 overflow-auto p-3 rounded-lg bg-white border border-emerald-200 text-[11px] font-mono text-slate-800">
-                {JSON.stringify(exportResult.data, null, 2)}
-              </pre>
-            )}
+          </div>
+        )}
+      </div>
+
+      {/* Live Structured Preview */}
+      <div className="cs-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h3 className="cs-section-title">Live Report Preview</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {previewRows.length} record(s) ready to export for{' '}
+              {REPORT_CATEGORIES.find((c) => c.id === reportType)?.label}
+            </p>
+          </div>
+          {previewData?.generated_at && (
+            <StatusBadge label={`UTC ${previewData.generated_at.slice(11, 19)}`} tone="neutral" />
+          )}
+        </div>
+
+        {summaryEntries.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {summaryEntries.map((item) => (
+              <div key={item.label} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {item.label}
+                </div>
+                <div className="text-xs font-bold text-slate-900 mt-1 truncate" title={item.value}>
+                  {item.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {isLoadingPreview ? (
+          <LoadingState variant="table" count={3} />
+        ) : previewRows.length > 0 ? (
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                  {Object.keys(previewRows[0]).map((col) => (
+                    <th key={col} className="px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                      {col.replace(/_/g, ' ')}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {previewRows.slice(0, 25).map((row: any, idx: number) => (
+                  <tr key={idx} className="hover:bg-slate-50/70">
+                    {Object.keys(previewRows[0]).map((col) => (
+                      <td key={col} className="px-3.5 py-2.5 text-slate-700 font-mono text-[11px] max-w-[260px] truncate">
+                        {row[col] !== null && row[col] !== undefined && row[col] !== '' ? String(row[col]) : '—'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+            No records present for this report category yet.
           </div>
         )}
       </div>

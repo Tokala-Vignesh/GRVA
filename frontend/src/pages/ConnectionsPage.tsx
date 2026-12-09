@@ -43,7 +43,7 @@ const PLATFORMS: PlatformMeta[] = [
     category: 'hyperscale',
     categoryLabel: 'Hyperscale Cloud',
     tag: 'Free Tier Available',
-    description: 'EC2 instances, CloudWatch metrics, S3, and Cost Explorer.',
+    description: 'EC2 instances, CloudWatch metrics, and S3.',
     configHint:
       'Generate an IAM Access Key & Secret in AWS Console -> IAM -> Users -> Security Credentials. Requires ReadOnlyAccess or CloudWatchReadOnlyAccess.',
     docUrl: 'https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html',

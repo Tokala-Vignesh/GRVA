@@ -14,7 +14,6 @@ import { ProjectAlertsPage } from './pages/ProjectAlertsPage';
 import { ProjectLogsPage } from './pages/ProjectLogsPage';
 import { AIIntelligencePage } from './pages/AIIntelligencePage';
 import { IncidentsPage } from './pages/IncidentsPage';
-import { CostAnalyticsPage } from './pages/CostAnalyticsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AIAssistantPage } from './pages/AIAssistantPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -36,7 +35,6 @@ const pageTitles: Record<string, string> = {
   '/projects': 'Projects Explorer',
   '/ai-intelligence': 'Your AI Team',
   '/incidents': 'Task Pipeline',
-  '/costs': 'Cost Analytics',
   '/reports': 'Reports & Export',
   '/assistant': 'AI Assistant',
   '/settings': 'Settings & Diagnostics',
@@ -123,7 +121,7 @@ const MainLayout: React.FC = () => {
         <Route path="/security" element={<Navigate to="/" replace />} />
         <Route path="/ai-intelligence" element={<AIIntelligencePage />} />
         <Route path="/incidents" element={<IncidentsPage />} />
-        <Route path="/costs" element={<CostAnalyticsPage />} />
+        <Route path="/costs" element={<Navigate to="/" replace />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/assistant" element={<AIAssistantPage />} />
         <Route path="/settings" element={<SettingsPage />} />
