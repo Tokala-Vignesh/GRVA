@@ -1,0 +1,275 @@
+@import './styles/tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: var(--cs-bg-canvas);
+    color: var(--cs-text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #0F172A;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .cs-card {
+    background-color: var(--cs-bg-surface);
+    border: 1px solid var(--cs-border);
+    border-radius: var(--cs-radius-card);
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-card-interactive {
+    background-color: var(--cs-bg-surface);
+    border: 1px solid var(--cs-border);
+    border-radius: var(--cs-radius-card);
+    box-shadow: var(--cs-shadow-card);
+    transition: box-shadow 150ms ease, border-color 150ms ease, transform 150ms ease;
+  }
+
+  .cs-card-interactive:hover {
+    border-color: var(--cs-border-strong);
+    box-shadow: var(--cs-shadow-hover);
+  }
+
+  .cs-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    height: var(--cs-control-height);
+    padding: 0 1rem;
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-brand);
+    color: #FFFFFF;
+    font-size: 0.75rem;
+    font-weight: 600;
+    transition: background-color 150ms ease, opacity 150ms ease;
+    white-space: nowrap;
+  }
+
+  .cs-btn-primary:hover:not(:disabled) {
+    background-color: var(--cs-brand-hover);
+  }
+
+  .cs-btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .cs-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    height: var(--cs-control-height);
+    padding: 0 0.875rem;
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-bg-surface);
+    border: 1px solid var(--cs-border);
+    color: var(--cs-text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
+    transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+    white-space: nowrap;
+  }
+
+  .cs-btn-secondary:hover:not(:disabled) {
+    background-color: var(--cs-bg-subtle);
+    border-color: var(--cs-border-strong);
+  }
+
+  .cs-btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .cs-btn-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    height: var(--cs-control-height);
+    padding: 0 0.875rem;
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-critical);
+    color: #FFFFFF;
+    font-size: 0.75rem;
+    font-weight: 600;
+    transition: background-color 150ms ease, opacity 150ms ease;
+    white-space: nowrap;
+  }
+
+  .cs-btn-danger:hover:not(:disabled) {
+    background-color: #B91C1C;
+  }
+
+  .cs-btn-danger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .cs-input {
+    width: 100%;
+    height: var(--cs-control-height);
+    padding: 0 0.75rem;
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-bg-subtle);
+    border: 1px solid var(--cs-border);
+    color: var(--cs-text-primary);
+    font-size: 0.75rem;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .cs-input:focus {
+    outline: none;
+    background-color: #FFFFFF;
+    border-color: #64748B;
+  }
+
+  .cs-select {
+    height: var(--cs-control-height);
+    padding: 0 0.75rem;
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-bg-subtle);
+    border: 1px solid var(--cs-border);
+    color: var(--cs-text-primary);
+    font-size: 0.75rem;
+    font-weight: 500;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .cs-select:focus {
+    outline: none;
+    background-color: #FFFFFF;
+    border-color: #64748B;
+  }
+
+  .cs-section-title {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--cs-text-primary);
+    letter-spacing: -0.01em;
+  }
+
+  .cs-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--cs-text-muted);
+  }
+}
+
+/* Legacy Card Alias kept compatible */
+.ref-card {
+  background-color: var(--cs-bg-surface);
+  border: 1px solid var(--cs-border);
+  border-radius: var(--cs-radius-card);
+  box-shadow: var(--cs-shadow-card);
+}
+
+/* Status Pills */
+.pill-working {
+  background-color: #EFF6FF;
+  color: #2563EB;
+  border: 1px solid #DBEAFE;
+}
+
+.pill-approval {
+  background-color: #F5F3FF;
+  color: #7C3AED;
+  border: 1px solid #EDE9FE;
+}
+
+.pill-review {
+  background-color: #FFFBEB;
+  color: #D97706;
+  border: 1px solid #FEF3C7;
+}
+
+.pill-done {
+  background-color: #ECFDF5;
+  color: #059669;
+  border: 1px solid #D1FAE5;
+}
+
+.pill-idle {
+  background-color: #F1F5F9;
+  color: #64748B;
+  border: 1px solid #E2E8F0;
+}
+
+/* Cross-browser Smooth Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #94A3B8;
+}
+
+/* Markdown table styling */
+.markdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.markdown-table th {
+  background-color: #F8FAFC;
+  color: #475569;
+  font-weight: 600;
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.markdown-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #F1F5F9;
+  color: #1E293B;
+}
+
+/* Streaming caret */
+.streaming-caret::after {
+  content: '▋';
+  display: inline-block;
+  margin-left: 2px;
+  animation: blink 0.9s infinite;
+  color: #0F172A;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
