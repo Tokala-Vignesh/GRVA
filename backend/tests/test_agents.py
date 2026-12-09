@@ -314,7 +314,7 @@ def test_autonomous_agent_triage_and_docker_remediation():
     res_id = str(uuid.uuid4())
     cred_ref = f"test_docker_{conn_id[:8]}"
     now = datetime.now(timezone.utc)
-    vault.store_credentials(cred_ref, {"daemon_url": "http://127.0.0.1:2375"})
+    vault.set_credentials(cred_ref, {"daemon_url": "http://127.0.0.1:2375"})
 
     with SyncSessionLocal() as session:
         session.add(

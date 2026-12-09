@@ -549,6 +549,29 @@ class CloudSentinelMultiAgentSystem:
             matching_res = mon_details.get("matching_resources") or mon_details.get("all_resources") or []
             all_res = mon_details.get("all_resources") or matching_res
 
+            # Inspect any firing alerts and latest metrics for accurate severity diagnosis
+            firing_alerts = []
+            if resource_id and resource_id != "Fleet Scope":
+                try:
+                    from app.models.entities import Alert
+
+                    with SyncSessionLocal() as s_al:
+                        firing_alerts = [
+                            f"{a.rule_name} (observed {a.observed_value:.1f}, threshold {a.threshold:.1f})"
+                            for a in s_al.query(Alert).filter_by(resource_id=resource_id, status="firing").all()
+                        ]
+                except Exception:
+                    firing_alerts = []
+
+            metric_series = mon_details.get("metrics") or []
+            latest_m = metric_series[-1] if metric_series else {}
+            latest_cpu = latest_m.get("cpu_usage_percent")
+            latest_mem = latest_m.get("memory_usage_percent")
+            threshold_breached = (
+                (latest_cpu is not None and float(latest_cpu) > 85.0)
+                or (latest_mem is not None and float(latest_mem) > 90.0)
+            )
+
             synthesis_parts = []
             if is_anomaly:
                 score = anom_details.get("anomaly_score", 0.0)
@@ -558,6 +581,20 @@ class CloudSentinelMultiAgentSystem:
                     f"Resource metrics deviate from historical baseline."
                 )
                 confidence = 0.90
+            elif firing_alerts or threshold_breached:
+                metric_parts = []
+                if latest_cpu is not None:
+                    metric_parts.append(f"CPU={float(latest_cpu):.1f}%")
+                if latest_mem is not None:
+                    metric_parts.append(f"Memory={float(latest_mem):.1f}%")
+                alert_desc = "; ".join(firing_alerts[:3]) if firing_alerts else "Resource threshold exceeded"
+                metric_desc = f" ({', '.join(metric_parts)})" if metric_parts else ""
+                synthesis_parts.append(
+                    f"Root Cause Synthesis for {target_label}: "
+                    f"Active alert condition(s) detected: {alert_desc}{metric_desc}. "
+                    f"Resource operating parameters exceed configured safe bounds."
+                )
+                confidence = 0.91
             elif mon_details.get("total_resources", 1) == 0:
                 synthesis_parts.append(
                     "No cloud resources or telemetry samples are currently ingested in SQLite. "
@@ -603,13 +640,13 @@ class CloudSentinelMultiAgentSystem:
             # Enrich Root Cause Assessment with live local/cloud Ollama synthesis when an issue or incident is active
             if is_anomaly or state.get("incident_id"):
                 try:
-                    from app.models.entities import AppSetting
+                    from app.models.entities import ApplicationSetting
                     from app.services.ollama_service import ollama_service
 
                     if ollama_service.check_health().get("available"):
                         configured_model = settings.OLLAMA_MODEL
                         with SyncSessionLocal() as s_set:
-                            row = s_set.query(AppSetting).filter_by(key="ollama_model").first()
+                            row = s_set.query(ApplicationSetting).filter_by(key="ollama_model").first()
                             if row and row.value:
                                 configured_model = row.value
                         prompt = (
@@ -622,7 +659,7 @@ class CloudSentinelMultiAgentSystem:
                             prompt=prompt,
                             model=configured_model,
                             system_prompt="You are CloudSentinel RootCauseAnalysisAgent. Only cite observed facts provided above.",
-                            timeout=10.0,
+                            timeout=25.0,
                         )
                         if ai_text:
                             synthesis_parts.append(f"AI Copilot Reasoning ({configured_model}): {ai_text}")

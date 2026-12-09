@@ -95,7 +95,10 @@ class DockerConnector(BaseCloudConnector):
             last_err: Optional[Exception] = None
             for pipe_path in self._npipe_candidates():
                 try:
-                    status_code, payload = self._npipe_request_json(method_upper, pipe_path, endpoint)
+                    if method_upper == "GET":
+                        status_code, payload = self._npipe_get_json(pipe_path, endpoint)
+                    else:
+                        status_code, payload = self._npipe_request_json(method_upper, pipe_path, endpoint)
                     if status_code >= 400:
                         raise ValueError(f"Docker daemon returned HTTP {status_code}: {payload}")
                     return payload
@@ -107,7 +110,11 @@ class DockerConnector(BaseCloudConnector):
             sock_path = self.daemon_url[len("unix://") :]
             transport = httpx.HTTPTransport(uds=sock_path)
             with httpx.Client(transport=transport, timeout=timeout, trust_env=False) as client:
-                resp = client.request(method_upper, f"http://localhost{endpoint}")
+                resp = (
+                    client.get(f"http://localhost{endpoint}")
+                    if method_upper == "GET"
+                    else client.request(method_upper, f"http://localhost{endpoint}")
+                )
                 if resp.status_code >= 400:
                     raise ValueError(f"Docker daemon returned HTTP {resp.status_code}")
                 return resp.json() if resp.content else {}
@@ -115,7 +122,11 @@ class DockerConnector(BaseCloudConnector):
         # Primary HTTP/HTTPS attempt (bypass proxy env vars for loopback/local hosts)
         try:
             with httpx.Client(timeout=timeout, verify=self.tls_verify, trust_env=False) as client:
-                resp = client.request(method_upper, f"{self.daemon_url}{endpoint}")
+                resp = (
+                    client.get(f"{self.daemon_url}{endpoint}")
+                    if method_upper == "GET"
+                    else client.request(method_upper, f"{self.daemon_url}{endpoint}")
+                )
                 if resp.status_code >= 400:
                     raise ValueError(f"Docker daemon returned HTTP {resp.status_code}")
                 return resp.json() if resp.content else {}
@@ -124,7 +135,10 @@ class DockerConnector(BaseCloudConnector):
                 pipe_errors: List[str] = []
                 for pipe_path in self._npipe_candidates():
                     try:
-                        status_code, payload = self._npipe_request_json(method_upper, pipe_path, endpoint)
+                        if method_upper == "GET":
+                            status_code, payload = self._npipe_get_json(pipe_path, endpoint)
+                        else:
+                            status_code, payload = self._npipe_request_json(method_upper, pipe_path, endpoint)
                         if status_code >= 400:
                             raise ValueError(f"Docker Named Pipe returned HTTP {status_code}: {payload}")
                         return payload

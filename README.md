@@ -1,73 +1,75 @@
 # CloudSentinel AI
 
-> **Local-First Unified Multi-Cloud Infrastructure Monitoring, AI-Based Anomaly Detection, Predictive Analytics, and Intelligent Incident Response Desktop Application.**
+> **Local-First Multi-Cloud & Infrastructure Observability, ML Anomaly Detection, Predictive Analytics, and Autonomous LangGraph Incident Response Desktop Application.**
 
-[![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.13-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![Electron](https://img.shields.io/badge/Electron-31.0+-47848F.svg)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57.svg)](https://www.sqlite.org/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-FF6F00.svg)](https://langchain-ai.github.io/langgraph/)
-[![Ollama](https://img.shields.io/badge/Ollama-Local%20Inference-black.svg)](https://ollama.ai/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Agentic%20AI-FF6F00.svg)](https://langchain-ai.github.io/langgraph/)
+[![Ollama](https://img.shields.io/badge/Ollama-Local%20%26%20Cloud%20LLM-black.svg)](https://ollama.ai/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 
 ---
 
-## 🌟 Vision & Key Highlights
+## Key Capabilities
 
-**CloudSentinel AI** allows engineers, DevOps teams, and cloud architects to connect multiple cloud providers and monitor infrastructure through a single, responsive desktop interface.
+**CloudSentinel AI** unifies multi-cloud monitoring, project-isolated telemetry exploration, machine learning anomaly detection, and autonomous agentic incident response inside a local-first desktop application.
 
-- 🔒 **Zero Hosted Dependencies**: No user registration, no login systems, no Supabase, no Firebase, and no mandatory cloud databases. All telemetry, incident reports, and credentials stay 100% on your local computer.
-- 🌐 **Unified Multi-Cloud Observability**: Native, first-class support for:
-  - **Amazon Web Services (AWS)** via `boto3` (STS, EC2, CloudWatch, Cost Explorer)
-  - **Google Cloud Platform (GCP)** via `google-cloud-compute` and `google-cloud-monitoring`
-  - **Microsoft Azure** via `azure-mgmt-compute` and `azure-mgmt-monitor`
-  - **Private Linux Servers** via Prometheus and Node Exporter OTLP metrics
-- 🧠 **True Machine Learning**: Real Scikit-learn **Isolation Forest** multivariate anomaly detection and predictive time-series resource exhaustion forecasting.
-- 🤖 **Local AI via Ollama & LangGraph**: Supervisor coordinating 7 specialized domain agents with SQLite checkpointing and human-in-the-loop remediation gates.
-- 🛡️ **Native Credential Security**: Credentials stored in your OS native credential vault (Windows Credential Manager / macOS Keychain / Linux Secret Service) with PBKDF2/AES-256-GCM encrypted fallback.
-- 🚀 **High-Throughput SQLite**: Operates with Write-Ahead Logging (`WAL`), strict foreign keys, and isolated `langgraph.db` state persistence.
+- **100% Local-First Control Plane**: All telemetry, incidents, investigation traces, preferences, and encrypted credentials stay strictly on your machine in SQLite WAL (`cloudsentinel.db`), `langgraph.db`, and your OS native keyring — zero telemetry SaaS accounts required.
+- **14 Cloud, PaaS, Container & Infrastructure Connectors**:
+  - **Hyperscale Clouds**: Amazon Web Services (AWS EC2 / CloudWatch / Cost Explorer), Google Cloud Platform (GCP Compute Engine / Cloud Monitoring), Microsoft Azure (Azure VMs / Azure Monitor), Oracle Cloud Infrastructure (OCI)
+  - **Developer & VPS**: DigitalOcean, Hetzner Cloud
+  - **PaaS & Managed Backends**: Render, Supabase (PostgreSQL activity, SQL queries, storage & API telemetry), Cloudflare, Vercel, Fly.io
+  - **Containers & Servers**: Docker Engine (TCP, Unix socket, and Windows Named Pipe support with live container restart remediation), Kubernetes Clusters, Private Linux / Bare-Metal via Prometheus Node Exporter
+- **Projects Explorer Architecture**: Discover every connected cloud project cleanly with dedicated project workspaces (`/projects/:projectId/metrics`, `/resources`, `/alerts`, `/logs`) and provider-specific metrics with zero fabricated values.
+- **Autonomous Agentic AI Pipeline (LangGraph + Ollama + Scikit-Learn)**:
+  - **Continuous & On-Demand Detection**: Evaluates CPU/memory thresholds, multivariate Scikit-learn **Isolation Forest** anomalies, linear time-to-exhaustion forecasts, and real **Docker container exit/OOM crashes**.
+  - **Autonomous 7-Agent Investigation**: Automatically dispatches a LangGraph supervisor coordinating `Monitoring`, `Anomaly Detection`, `Predictive Analysis`, `Log Analysis`, `Security Intelligence`, Ollama-assisted `Root Cause Analysis`, and `Recommendation & Remediation` agents whenever new incidents arise.
+  - **Human-in-the-Loop Safe Execution**: Queues verified low-risk remediation proposals (`restart_container`, `restart_service`, `recommend_resize`, `send_notification`) for explicit operator approval before execution and incident closure.
+- **Unified Enterprise White Design System**: Consistent light-mode SaaS dashboard styling across Overview, Resource Inventory, Projects Explorer, AI Team, AI Assistant, Task Pipeline, Cloud Connections, Cost Analytics, Reports, and Settings.
 
 ---
 
-## 🏛️ System Architecture
+## System Architecture
 
 ```mermaid
 flowchart TB
     subgraph Desktop["Desktop Shell (Electron 31)"]
-        Main["Electron Main Process<br/>• Window Lifecycle & Token Generation<br/>• Python Subprocess Manager<br/>• Native Desktop Notifications"]
+        Main["Electron Main Process<br/>• Window Lifecycle & Per-Session Token<br/>• Python Backend Process Supervision<br/>• Native Desktop Notifications"]
         Preload["Hardened Preload Bridge<br/>• Context Isolation: True<br/>• Node Integration: False"]
     end
 
-    subgraph Frontend["Frontend (React 18 + Vite + Tailwind)"]
-        UI["12 Enterprise Views<br/>• Overview Dashboard<br/>• Connections Manager<br/>• Inventory & Resource Health<br/>• Live Metrics Explorer<br/>• AI Intelligence Center<br/>• Incidents & Remediation<br/>• Security Center<br/>• Cost Analytics & Reports<br/>• AI Assistant Chat<br/>• System Settings"]
+    subgraph Frontend["Frontend (React 18 + Vite + TypeScript + Tailwind CSS)"]
+        UI["Unified White Design System<br/>• Overview Dashboard & Resource Inventory<br/>• Projects Explorer & Per-Project Workspaces<br/>• Your AI Team, AI Assistant & Task Pipeline<br/>• Cloud Connections, Cost Analytics, Reports & Settings"]
     end
 
     subgraph Backend["Local Python Backend (FastAPI + Uvicorn)"]
-        API["FastAPI Loopback Server (127.0.0.1)<br/>• Session Token Authentication<br/>• RESTful API Endpoints"]
-        Engine["Monitoring & Normalization Engine<br/>• Zero Metric Fabrication<br/>• Standardized Units (Bytes, %, ms)"]
-        Worker["Background Scheduler (APScheduler)<br/>• Discovery: 15m | Cloud: 5m | Host: 60s"]
-        ML["ML Engine (Scikit-Learn)<br/>• Isolation Forest Anomaly Detection<br/>• Resource Exhaustion Regression"]
-        Agents["LangGraph Multi-Agent System<br/>• Supervisor + 7 Domain Specialists<br/>• Ollama Local LLM (127.0.0.1:11434)<br/>• Human Approval Interruption"]
+        API["FastAPI Loopback Server (127.0.0.1)<br/>• X-CloudSentinel-Token Auth<br/>• REST + SSE Streaming Endpoints"]
+        Engine["Monitoring & Project Reconciler<br/>• Provider-Specific Capabilities<br/>• Zero Metric Fabrication"]
+        Worker["Autonomous Worker (APScheduler)<br/>• Resource Discovery & Metric Polling<br/>• ML Anomaly & Docker Crash Evaluation<br/>• Auto-Dispatches LangGraph Triage"]
+        ML["ML Engine (Scikit-Learn)<br/>• Isolation Forest Anomaly Detection<br/>• Linear Capacity Forecaster"]
+        Agents["LangGraph Multi-Agent Engine<br/>• Supervisor + 7 Domain Specialists<br/>• Ollama Local/Cloud LLM Reasoning<br/>• Interrupted Human Approval Gate"]
+        Remediation["Safe Remediation Executor<br/>• Allowlisted Operations Only<br/>• Live Docker Engine Restart API<br/>• Automatic Incident & Alert Resolution"]
     end
 
     subgraph Storage["Local Storage Layer"]
-        DB["cloudsentinel.db (SQLite WAL Mode)<br/>• 16 Relational Tables"]
+        DB["cloudsentinel.db (SQLite WAL Mode)<br/>• Connections, Projects, Resources, Metrics, Alerts, Incidents"]
         GraphDB["langgraph.db (SQLite)<br/>• Multi-Agent State Checkpoints"]
         Vault["OS Native Credential Vault<br/>• Windows Credential Manager / Keychain / Secret Service"]
     end
 
-    subgraph External["Monitored Targets & Local LLM"]
-        AWS["AWS APIs (boto3)"]
-        GCP["GCP APIs (google-cloud)"]
-        Azure["Azure APIs (azure-mgmt)"]
-        Private["Private Linux (Prometheus / Node Exporter)"]
-        Ollama["Ollama Local LLM (llama3.2 / mistral)"]
+    subgraph Targets["Monitored Targets & LLM Runtime"]
+        Clouds["AWS · GCP · Azure · OCI · DigitalOcean · Hetzner"]
+        PaaS["Render · Supabase · Cloudflare · Vercel · Fly.io"]
+        Infra["Docker Engine · Kubernetes · Prometheus Nodes"]
+        Ollama["Ollama Daemon (127.0.0.1:11434)<br/>• qwen3.5:2b, llama3.2, mistral, cloud tags"]
     end
 
     Main -->|Spawns & Supervises| API
     Preload -->|Safe IPC| Frontend
-    Frontend -->|Authorized REST Requests| API
+    Frontend -->|Authenticated REST & SSE| API
     API --> Engine
     Engine --> DB
     Worker --> Engine
@@ -75,86 +77,95 @@ flowchart TB
     Worker --> Agents
     Agents --> GraphDB
     Agents --> Ollama
+    Agents --> Remediation
+    Remediation --> Infra
     Engine --> Vault
-    Engine --> AWS
-    Engine --> GCP
-    Engine --> Azure
-    Engine --> Private
+    Engine --> Clouds
+    Engine --> PaaS
+    Engine --> Infra
 ```
 
 ---
 
-## 💻 Tech Stack
+## Tech Stack
 
 | Component | Technologies |
 |---|---|
 | **Desktop Shell** | Electron 31, TypeScript, Electron Builder |
-| **Frontend** | React 18, Vite 5, TypeScript, Tailwind CSS, Lucide React, React Router 6, TanStack Query 5, Recharts |
-| **Backend** | Python 3.12+, FastAPI, Uvicorn, SQLAlchemy 2.0 (asyncio + aiosqlite), Pydantic v2, APScheduler |
-| **Database** | SQLite 3 (WAL mode, foreign keys, 20s busy timeout), aiosqlite |
-| **AI / Multi-Agent** | LangGraph, LangChain Core, Ollama Local Daemon, SQLite Checkpointer |
-| **Machine Learning** | Scikit-learn (Isolation Forest), NumPy, Pandas |
-| **Security** | OS Keyring (Windows Credential Manager, Keychain, Secret Service), PBKDF2/AES-256-GCM, loopback binding, session tokens |
+| **Frontend** | React 18, Vite 5, TypeScript, Tailwind CSS, Design Tokens (`tokens.css`), Lucide React, React Router 6, TanStack Query 5, Recharts |
+| **Backend** | Python 3.12+, FastAPI, Uvicorn, SQLAlchemy 2.0 (`asyncio` + `aiosqlite`), Pydantic v2, APScheduler |
+| **Database** | SQLite 3 (WAL mode, foreign keys enabled, busy timeout) |
+| **AI & Agents** | LangGraph, LangChain Core, Ollama Daemon (`qwen3.5` thinking-model aware + local/cloud tags), SQLite Checkpointer |
+| **Machine Learning** | Scikit-learn (`IsolationForest`), NumPy, Pandas, Linear Trend Forecaster |
+| **Security** | OS Keyring (`Windows Credential Manager`, `Keychain`, `Secret Service`), PBKDF2/AES-256-GCM fallback, `127.0.0.1` loopback binding, per-session tokens |
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### 1. Prerequisites
-- Python 3.12 or 3.13
+- Python 3.12+ (tested through Python 3.14)
 - Node.js 18+ (Node 20, 22, 26 supported)
-- [Ollama](https://ollama.ai/) installed and running locally on port 11434 (optional, for local AI investigations)
+- [Ollama](https://ollama.ai/) running locally on `127.0.0.1:11434` (recommended for live AI Assistant chat & root-cause synthesis)
+- Optional: Docker Desktop / Engine for container monitoring & live container remediation
 
 ### 2. Backend Setup
 ```bash
-# Clone the repository
-git clone https://github.com/cloudsentinel/cloudsentinel-ai.git
-cd cloudsentinel-ai
-
-# Install Python dependencies
+git clone https://github.com/Tokala-Vignesh/GRVA.git
+cd GRVA
 python -m pip install -r backend/requirements.txt
 ```
 
-### 3. Frontend & Desktop Setup
+### 3. Frontend & Desktop Build
 ```bash
 # Build the React frontend
-cd frontend
-npm install
-npm run build
+npm run build:frontend
 
 # Build the Electron desktop shell
-cd ../desktop
-npm install
-npm run build:ts
+npm run build:desktop
 ```
 
 ### 4. Running the Application
 ```bash
-# Terminal 1: Launch Local Python Backend
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8765
+# Option A (Windows): Launch backend + desktop cleanly
+.\start.ps1
 
-# Terminal 2: Launch Desktop Window
-cd desktop
-npm start
+# Option B (Manual):
+# Terminal 1: Launch Local Python Backend
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8765 --app-dir backend
+
+# Terminal 2: Launch Electron Desktop Window
+npm run start:desktop
 ```
 
 ---
 
-## 🧪 Testing
+## Testing & Verification
 
-Run the comprehensive automated test suite (22 unit, connector, ML, multi-agent, and integration tests):
+Run the automated backend unit & integration suite (**44 tests** covering multi-cloud connectors, Windows Docker named pipe fallback, Supabase metrics parsing, project isolation, ML anomaly/forecasting, LangGraph + autonomous remediation, and Ollama cloud/thinking-model handling):
 
 ```bash
-python -m pytest -v
+# Linux / macOS
+PYTHONPATH=backend python -m pytest backend/tests -v
+
+# Windows PowerShell
+$env:PYTHONPATH="backend"; .\.venv\Scripts\python.exe -m pytest backend\tests -v
 ```
 
-All tests execute fully offline against local SQLite instances and mocked cloud connectors.
+Frontend TypeScript + Vite production verification:
+
+```bash
+npm run build --prefix frontend
+npm run build:ts --prefix desktop
+```
 
 ---
 
-## 📖 Documentation Index
+## Documentation Index
 
-- [Architecture Specification](docs/architecture.md)
+- [UI Screens & Design System Guide](UI_SCREENS.md)
+- [Architecture Specification](ARCHITECTURE.md)
+- [Architecture Notes](docs/architecture.md)
 - [Installation Guide](docs/installation.md)
 - [Ollama & Local LLM Setup](docs/ollama-setup.md)
 - [SQLite Schema & Database Management](docs/database.md)
@@ -166,9 +177,9 @@ All tests execute fully offline against local SQLite instances and mocked cloud 
 
 ---
 
-## 🔒 Security & Privacy
+## Security & Privacy
 
-- **100% Local Execution**: All telemetry, logs, investigations, and credentials reside on your device.
-- **Zero Plaintext Secrets**: Secrets stored in OS native keyring; references stored as `vault://...`.
-- **Human-in-the-Loop**: Destructive operations are prohibited; whitelisted remediations require explicit human approval.
-- **Audited Operations**: Every action performed by the user or AI agents is permanently recorded in the local `audit_logs` table.
+- **Local-First Persistence**: All metrics, incidents, logs, investigation traces, and vault references reside locally.
+- **Zero Plaintext Secrets**: Credentials are stored in OS native keyring; DB holds only `vault://...` references.
+- **Gated Agentic Remediation**: Destructive cloud operations remain prohibited; only allowlisted safe actions (`restart_container`, `restart_service`, `recommend_resize`, `send_notification`) execute after explicit human approval.
+- **Immutable Audit Trail**: Every connection change, autonomous triage run, approval, rejection, and remediation execution is logged in SQLite `audit_logs`.

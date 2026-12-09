@@ -2,14 +2,14 @@
 
 ## 1. System Vision & Principles
 
-**CloudSentinel AI** is a professional, local-first unified multi-cloud infrastructure monitoring, AI-based anomaly detection, predictive analytics, and intelligent incident response desktop application.
+**CloudSentinel AI** is a local-first unified multi-cloud infrastructure monitoring, AI-based anomaly detection, predictive analytics, and autonomous incident response desktop application.
 
 ### Core Architectural Principles:
-1. **Local-First & Zero Hosted Dependencies**: All metrics, incidents, logs, investigations, and configuration data remain strictly on the user's local machine. No Supabase, Firebase, cloud databases, user registration, or authentication servers.
-2. **Unified Multi-Cloud Observability**: Native, first-class support for Amazon Web Services (AWS), Google Cloud Platform (GCP), Microsoft Azure, and private Linux servers via Prometheus/OpenTelemetry Collector.
-3. **True Anomaly Detection & Predictive ML**: Real Scikit-learn (Isolation Forest) and time-series forecasting (autoregressive moving averages / trend extrapolation), rejecting synthetic or hardcoded metrics.
-4. **Local AI Engine via Ollama & LangGraph**: Local multi-agent supervisor architecture powered by locally running Ollama models (e.g., Llama 3, Mistral, Qwen) with SQLite checkpointing and human-in-the-loop remediation gates.
-5. **Defense-in-Depth Local Security**: Per-session dynamic API token authentication, 127.0.0.1 binding only, context isolation, hardened preload scripts, and operating system keyring storage for cloud credentials.
+1. **Local-First Control Plane**: All metrics, incidents, logs, investigations, and configuration data remain strictly on the user's local machine in SQLite WAL and the OS native keyring.
+2. **Unified 14-Provider Observability & Projects Explorer**: First-class support for AWS, GCP, Azure, OCI, DigitalOcean, Hetzner, Render, Cloudflare, Vercel, Supabase, Fly.io, Docker Engine, Kubernetes, and Private Linux/Prometheus nodes with project-isolated workspaces (`/projects/:projectId/metrics|resources|alerts|logs`).
+3. **True Anomaly Detection & Predictive ML**: Real Scikit-learn (`IsolationForest`) and time-series forecasting, rejecting synthetic or fabricated metrics.
+4. **Autonomous Agentic AI via Ollama & LangGraph**: Autonomous alert/anomaly/Docker-crash detection dispatching a 7-agent supervisor with SQLite checkpointing, Ollama local/cloud LLM reasoning, and human-in-the-loop remediation gates.
+5. **Defense-in-Depth Local Security**: Per-session dynamic API token authentication, `127.0.0.1` binding only, context isolation, hardened preload scripts, and OS native keyring storage for cloud credentials.
 
 ---
 
@@ -23,35 +23,34 @@ flowchart TB
     end
 
     subgraph FrontendApp["React Frontend (Vite + TypeScript)"]
-        UI["React 18 / Tailwind CSS / Recharts / Lucide<br/>• Overview Dashboard<br/>• Cloud Connections Form<br/>• Resource Inventory<br/>• Metrics Explorer<br/>• AI Intelligence & Assistant<br/>• Incident Center<br/>• Settings & Reports"]
+        UI["React 18 / White Design System / Recharts / Lucide<br/>• Overview Dashboard & Resource Inventory<br/>• Projects Explorer & Project Metrics/Resources/Alerts/Logs<br/>• Your AI Team, AI Assistant & Task Pipeline<br/>• Cloud Connections, Cost Analytics, Reports & Settings"]
     end
 
     subgraph LocalBackend["Python 3.12+ Backend (FastAPI + Uvicorn)"]
-        API["FastAPI HTTP Server<br/>• 127.0.0.1 Binding Only<br/>• Bearer Token Authentication (Per-Session)<br/>• Strict CORS"]
-        CoreEngine["Monitoring & Normalization Engine<br/>• Provider-agnostic metric schema<br/>• Missing metric flags (No zero-substitution)<br/>• Unit & timestamp standardization"]
-        Worker["Background Scheduler (APScheduler)<br/>• Resource Discovery (15m)<br/>• Cloud Metrics (5m)<br/>• Private Host (60s)<br/>• Alert Evaluation (60s)"]
+        API["FastAPI HTTP Server<br/>• 127.0.0.1 Binding Only<br/>• Token Authentication (Per-Session)<br/>• Strict CORS"]
+        CoreEngine["Monitoring & Project Reconciler<br/>• Provider-agnostic metric schema<br/>• Missing metric flags (No zero-substitution)<br/>• Unit & timestamp standardization"]
+        Worker["Autonomous Background Scheduler (APScheduler)<br/>• Resource Discovery (15m) & Metrics Polling<br/>• Threshold, Isolation Forest & Docker Crash Evaluation<br/>• Auto-Dispatches Multi-Agent Investigation"]
         ML["ML Pipeline (Scikit-Learn / NumPy)<br/>• Isolation Forest Anomaly Detection<br/>• Trend & Exhaustion Forecasting"]
-        Agents["LangGraph Multi-Agent Engine<br/>• Supervisor Coordinator<br/>• 7 Domain Agents<br/>• Ollama HTTP Client (127.0.0.1:11434)<br/>• Human Approval Interrupts"]
+        Agents["LangGraph Multi-Agent Engine<br/>• Supervisor Coordinator + 7 Domain Agents<br/>• Ollama HTTP Client (127.0.0.1:11434)<br/>• Human Approval Interrupts & Docker Remediation"]
     end
 
     subgraph LocalStorage["Local Storage Layer"]
-        DB["SQLite: cloudsentinel.db (WAL Mode)<br/>• Connections, Resources, Metrics, Incidents, Settings"]
+        DB["SQLite: cloudsentinel.db (WAL Mode)<br/>• Connections, Projects, Resources, Metrics, Alerts, Incidents, Settings"]
         GraphDB["SQLite: langgraph.db<br/>• Agent State Checkpoints & Workflow History"]
-        Keyring["OS Credential Manager (Python Keyring)<br/>• Windows Credential Manager / macOS Keychain / Linux Secret Service"]
+        Keyring["OS Credential Manager (Python Keyring)<br/>• Windows Credential Manager / Keychain / Secret Service"]
     end
 
-    subgraph ExternalCloud["Cloud & Infrastructure Target APIs"]
-        AWS["AWS APIs (boto3)<br/>• STS, EC2, CloudWatch, Logs, Cost Explorer"]
-        GCP["GCP APIs (google-cloud)<br/>• Compute, Monitoring, Logging, Billing"]
-        Azure["Azure APIs (azure-sdk)<br/>• Compute, Monitor, Activity, Cost Management"]
-        PrivateHost["Private Linux / Kubernetes<br/>• OTLP / Prometheus Exporter"]
-        LocalOllama["Ollama Daemon (127.0.0.1:11434)<br/>• Local LLM Models (llama3, mistral, etc.)"]
+    subgraph ExternalCloud["Monitored Targets & LLM Runtime"]
+        AWS["AWS / GCP / Azure / OCI"]
+        PaaS["Render / Supabase / Cloudflare / Vercel / Fly.io"]
+        Infra["Docker Engine / Kubernetes / Prometheus"]
+        LocalOllama["Ollama Daemon (127.0.0.1:11434)<br/>• Local & Cloud Tags (qwen3.5, llama3.2, etc.)"]
     end
 
     MainProcess -->|Spawns & Monitors| API
     MainProcess -->|Loads UI via file:/// or Vite Dev| FrontendApp
     Preload -->|Bridge APIs| FrontendApp
-    FrontendApp -->|Authorized REST Requests with X-App-Token| API
+    FrontendApp -->|Authorized REST & SSE| API
     API --> CoreEngine
     CoreEngine --> DB
     Worker --> CoreEngine
@@ -61,9 +60,8 @@ flowchart TB
     Agents --> LocalOllama
     CoreEngine --> Keyring
     CoreEngine --> AWS
-    CoreEngine --> GCP
-    CoreEngine --> Azure
-    CoreEngine --> PrivateHost
+    CoreEngine --> PaaS
+    CoreEngine --> Infra
 ```
 
 ---
@@ -77,19 +75,17 @@ flowchart TB
   - Generates a cryptographically strong UUID4 `app_token` on every application boot.
   - Spawns the local Python backend process as a child process, passing the token via standard input or environment variable, and checks readiness on `/api/v1/health`.
   - Enforces `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, and `webSecurity: true`.
-  - Exposes safe, typed IPC APIs to the preload script (window controls, app version, native desktop notifications).
+  - Exposes safe, typed IPC methods to the preload script (window controls, app version, native desktop notifications).
   - Handles graceful backend termination (`SIGTERM` followed by `SIGKILL` if unresponsive) on app exit.
 
 ### Service 2: React Frontend
 * **Location**: `frontend/`
-* **Tech Stack**: React 18, TypeScript, Vite, Tailwind CSS, Lucide React, React Router 6, TanStack Query 5, Recharts.
+* **Tech Stack**: React 18, TypeScript, Vite, Tailwind CSS, CSS Design Tokens (`src/styles/tokens.css`), Lucide React, React Router 6, TanStack Query 5, Recharts.
 * **Responsibilities**:
-  - Modern, responsive enterprise dark-mode/light-mode dashboard.
-  - Multi-provider resource inventory with live filtering, sorting, and pagination.
-  - Interactive multi-metric time series charts with normalized units and missing metric badges.
-  - Natural-language conversational AI assistant connected to the local LangGraph supervisor.
+  - Unified enterprise white-theme SaaS dashboard across 10 primary routes (`Your AI Team`, `AI Assistant`, `Task Pipeline`, `Overview`, `Resource Inventory`, `Projects Explorer`, `Cloud Connections`, `Cost Analytics`, `Reports`, `Settings`) plus per-project workspaces (`/projects/:projectId/metrics|resources|alerts|logs`).
+  - Interactive provider-specific time-series charts with normalized units and no fabricated values.
+  - Natural-language conversational AI assistant connected to the local LangGraph supervisor & Ollama streaming inference.
   - Incident investigation center displaying root-cause analyses, evidence chains, and human-in-the-loop approval buttons for safe remediation.
-  - Real-time notification banners and audio/visual alerts.
 
 ### Service 3: Local Python Backend
 * **Location**: `backend/app/`
@@ -97,37 +93,29 @@ flowchart TB
 * **Responsibilities**:
   - Bound strictly to `127.0.0.1:8765` (or dynamic free port).
   - Validates `X-CloudSentinel-Token` on every non-health endpoint.
-  - Provides RESTful routes for connections, inventory, metrics, incidents, ML anomaly detection, LLM chat, remediation actions, reports, and configuration.
+  - Provides RESTful routes for connections, projects, inventory, metrics, incidents, ML anomaly detection, LLM chat, remediation actions, reports, and configuration.
   - Maintains SQLAlchemy ORM models with SQLite foreign keys and WAL mode.
 
 ### Service 4: Background Monitoring Worker
 * **Location**: `backend/app/workers/`
-* **Tech Stack**: APScheduler (BackgroundScheduler / AsyncIOScheduler), asyncio.
+* **Tech Stack**: APScheduler (`BackgroundScheduler`), asyncio.
 * **Responsibilities**:
-  - Independent collection loop that continues running irrespective of frontend navigation.
-  - Scheduled jobs:
-    * Resource discovery: every 15 minutes.
-    * Cloud provider metrics: every 5 minutes.
-    * Private Linux server metrics: every 60 seconds.
-    * Alert rule evaluation: every 60 seconds.
-    * ML anomaly scoring: runs after each collection cycle.
-    * Data retention cleanup: daily.
-  - Prevents overlapping job execution (`max_instances=1`, `coalesce=True`).
-  - Exponential backoff and jitter on cloud API throttling / rate limiting.
+  - Evaluates CPU/memory thresholds, Isolation Forest anomalies, and Docker container exit/OOM state.
+  - Autonomously dispatches LangGraph multi-agent investigations for newly created incidents and persists specialist traces.
 
-### Service 5: Local AI Engine (LangGraph + Ollama)
+### Service 5: Local AI Engine & LangGraph Multi-Agent System
 * **Location**: `backend/app/agents/`
-* **Tech Stack**: LangGraph, LangChain Core, `langchain-ollama`, `langgraph-checkpoint-sqlite`.
+* **Tech Stack**: LangGraph, LangChain Core, Ollama HTTP client, SQLite Checkpointer (`langgraph.db`).
 * **Responsibilities**:
-  - Verifies local Ollama daemon status (`http://127.0.0.1:11434/api/version` and `/api/tags`).
-  - Implements a Supervisor Coordinator agent orchestrating 7 specialized subagents:
+  - Verifies local/cloud Ollama daemon status (`http://127.0.0.1:11434/api/version` and `/api/tags`).
+  - Implements a Supervisor Coordinator agent orchestrating 7 specialized domain agents:
     1. Infrastructure Monitoring Agent
     2. Anomaly Detection Agent
     3. Predictive Analysis Agent
     4. Log Analysis Agent
     5. Security Intelligence Agent
-    6. Root Cause Analysis Agent
-    7. Safe Remediation Agent (with human approval gate)
+    6. Root Cause Analysis Agent (with Ollama synthesis)
+    7. Recommendation & Safe Remediation Gate (with live Docker Engine execution)
   - Persists workflow state in `langgraph.db` with strict deserialization.
   - Gracefully degrades when Ollama is offline (alerts and ML remain fully operational).
 
@@ -167,6 +155,6 @@ PRAGMA cache_size = -64000; -- 64MB cache
 | **Electron -> Renderer** | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` | Preload exposes only verified IPC methods |
 | **Renderer -> Backend** | `127.0.0.1` binding, `X-CloudSentinel-Token` header validation | HTTP 401 Unauthorized, immediate request drop |
 | **Backend -> Secrets** | OS Keyring (Windows Credential Manager / Keychain / Secret Service) | Fallback to PBKDF2-derived AES-256-GCM vault with master password |
-| **Agents -> Cloud Write** | Human-in-the-loop interrupt in LangGraph; explicit user approval | Remediation actions default to disabled; require 2-step verification |
-| **Agent -> Shell** | Arbitrary shell execution prohibited; allowlisted discrete operations only | Command rejection with security audit log |
+| **Agents -> Cloud Write** | Human-in-the-loop interrupt in LangGraph; explicit user approval | Remediation actions require operator approval |
+| **Agent -> Execution** | Arbitrary shell execution prohibited; allowlisted discrete operations only | Command rejection with security audit log |
 | **Ollama Model Access** | Local `127.0.0.1:11434` only; prompt scrubbing removes secret keys | Credentials never forwarded in prompts |
