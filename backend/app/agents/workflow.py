@@ -375,21 +375,33 @@ class CloudSentinelMultiAgentSystem:
                     )
                     conf = 0.90
             else:
-                utilization = AgentTools.query_top_utilized_resources(limit=5)
-                top_res = utilization.get("top_cpu") or utilization.get("resources") or []
+                utilization = AgentTools.query_top_utilized_resources(limit=100)
+                all_res = utilization.get("all_resources") or utilization.get("resources") or utilization.get("top_cpu") or []
                 anomalies_found = []
                 checked = 0
-                for r in top_res:
+                providers_scanned = sorted({str(r.get("provider", "unknown")).upper() for r in all_res if r.get("provider")})
+                for r in all_res:
                     res_eval = AgentTools.invoke_ml_anomaly_detector(r["id"])
                     if res_eval.get("status") == "analyzed":
                         checked += 1
                         if res_eval.get("is_anomaly"):
-                            anomalies_found.append({"resource_name": r["resource_name"], "resource_id": r["id"], **res_eval})
+                            anomalies_found.append({
+                                "resource_name": r["resource_name"],
+                                "resource_id": r["id"],
+                                "provider": r.get("provider"),
+                                **res_eval,
+                            })
                 if checked == 0:
-                    result = {"status": "insufficient_data", "checked_resources": len(top_res), "anomalies": []}
+                    result = {
+                        "status": "insufficient_data",
+                        "checked_resources": 0,
+                        "total_scanned": len(all_res),
+                        "providers_scanned": providers_scanned,
+                        "anomalies": [],
+                    }
                     summary = (
-                        f"Scanned {len(top_res)} resource(s); insufficient samples (<15) to fit Isolation Forest."
-                        if top_res
+                        f"Scanned {len(all_res)} resource(s) across {', '.join(providers_scanned) or 'fleet'}; insufficient samples (<15) to fit Isolation Forest."
+                        if all_res
                         else "No monitored resources available in SQLite for anomaly scoring."
                     )
                     conf = 0.50
@@ -397,13 +409,15 @@ class CloudSentinelMultiAgentSystem:
                     result = {
                         "status": "analyzed",
                         "checked_resources": checked,
+                        "total_scanned": len(all_res),
+                        "providers_scanned": providers_scanned,
                         "is_anomaly": len(anomalies_found) > 0,
                         "anomalies": anomalies_found,
                         "severity": anomalies_found[0].get("severity", "high") if anomalies_found else "normal",
                         "anomaly_score": anomalies_found[0].get("anomaly_score", 0.0) if anomalies_found else 0.0,
                     }
                     summary = (
-                        f"Isolation Forest scanned {checked} resource(s): "
+                        f"Isolation Forest scanned {checked}/{len(all_res)} resource(s) across {', '.join(providers_scanned) or 'fleet'}: "
                         f"{len(anomalies_found)} anomaly/anomalies detected."
                     )
                     conf = 0.88
@@ -440,13 +454,56 @@ class CloudSentinelMultiAgentSystem:
                     summary = forecast.get("message") or "Insufficient time-series history (<20 samples) for exhaustion forecasting."
                     conf = 0.45
             else:
-                forecast = {
-                    "status": "fleet_scope",
-                    "trend_direction": "stable",
-                    "message": "Select a specific resource target for 24h linear exhaustion forecasting.",
-                }
-                summary = "Fleet-level scope active; select a resource target for 24h capacity exhaustion projection."
-                conf = 0.60
+                utilization = AgentTools.query_top_utilized_resources(limit=100)
+                all_res = utilization.get("all_resources") or utilization.get("resources") or []
+                forecasted_items = []
+                at_risk_items = []
+                for r in all_res:
+                    fc = AgentTools.invoke_predictive_forecaster(r["id"], "cpu_usage_percent")
+                    if fc.get("status") == "forecasted":
+                        item = {
+                            "resource_id": r["id"],
+                            "resource_name": r["resource_name"],
+                            "provider": r.get("provider"),
+                            "trend_direction": fc.get("trend_direction", "stable"),
+                            "hourly_rate_of_change": fc.get("hourly_rate_of_change", 0.0),
+                            "exhaustion_threshold_hours": fc.get("exhaustion_threshold_hours"),
+                        }
+                        forecasted_items.append(item)
+                        if item["exhaustion_threshold_hours"] is not None:
+                            at_risk_items.append(item)
+                if forecasted_items:
+                    soonest = min((x["exhaustion_threshold_hours"] for x in at_risk_items), default=None)
+                    names_preview = ", ".join(
+                        f"{x['resource_name']} ({str(x.get('provider') or '').upper()}: {x['hourly_rate_of_change']:+.2f}%/hr)"
+                        for x in forecasted_items[:4]
+                    )
+                    forecast = {
+                        "status": "fleet_forecasted",
+                        "trend_direction": "increasing" if at_risk_items else "stable",
+                        "forecasted_count": len(forecasted_items),
+                        "at_risk_count": len(at_risk_items),
+                        "exhaustion_threshold_hours": soonest,
+                        "resources": forecasted_items,
+                    }
+                    summary = (
+                        f"24h linear forecaster analyzed {len(forecasted_items)} resource(s) across fleet: {names_preview}."
+                        + (f" Earliest threshold projection: ~{soonest}h." if soonest is not None else " All forecasted trends nominal.")
+                    )
+                    conf = 0.84
+                else:
+                    forecast = {
+                        "status": "fleet_scope",
+                        "trend_direction": "stable",
+                        "evaluated_resources": len(all_res),
+                        "message": "Evaluated fleet resources; >=20 telemetry samples needed per resource for linear exhaustion forecasting.",
+                    }
+                    summary = (
+                        f"Evaluated {len(all_res)} fleet resource(s); >=20 samples needed per resource for 24h capacity exhaustion projection."
+                        if all_res
+                        else "No monitored resources available in SQLite for fleet capacity forecasting."
+                    )
+                    conf = 0.60
 
             finding: AgentFinding = {
                 "agent_name": "PredictiveAnalysisAgent",

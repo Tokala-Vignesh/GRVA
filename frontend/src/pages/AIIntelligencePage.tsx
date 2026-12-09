@@ -168,7 +168,7 @@ export const AIIntelligencePage: React.FC = () => {
     setIsStreamingRun(true);
     setLiveTimeline([]);
 
-    const targetRes = targetResourceId || (resources && resources.length > 0 ? resources[0].id : undefined);
+    const targetRes = targetResourceId || undefined;
 
     await api.investigateAIStream(
       {
