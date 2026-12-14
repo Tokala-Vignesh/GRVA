@@ -452,6 +452,7 @@ async def get_project_metrics(
     minutes: int = Query(default=60, ge=5, le=1440),
     metric: str = Query(default="cpu_usage_percent"),
     refresh: bool = Query(default=False),
+    resource_id: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     """Return strictly project-isolated historical metrics, forecasts, and provider telemetry."""
@@ -468,15 +469,20 @@ async def get_project_metrics(
     ).scalars().all()
     resource_map = {r.id: r for r in resources}
     resource_ids = list(resource_map.keys())
+    scoped_ids = resource_ids
+    if resource_id:
+        matched = [r.id for r in resources if r.id == resource_id or r.resource_id == resource_id]
+        if matched:
+            scoped_ids = matched
 
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     metrics_rows: List[InfrastructureMetric] = []
-    if resource_ids:
+    if scoped_ids:
         metrics_rows = (
             await db.execute(
                 select(InfrastructureMetric)
                 .filter(
-                    InfrastructureMetric.resource_id.in_(resource_ids),
+                    InfrastructureMetric.resource_id.in_(scoped_ids),
                     InfrastructureMetric.timestamp >= cutoff,
                 )
                 .order_by(InfrastructureMetric.timestamp.asc())
@@ -547,6 +553,8 @@ async def get_project_metrics(
                 region=r.region,
                 status=r.status,
                 instance_type=r.instance_type,
+                ip_address=r.ip_address,
+                private_ip=r.private_ip,
                 last_collected_at=r.last_collected_at,
                 latest_cpu=lm.cpu_usage_percent if (lm and "cpu" in cap.supported_metrics) else None,
                 latest_memory=lm.memory_usage_percent if (lm and "memory" in cap.supported_metrics) else None,
@@ -575,13 +583,13 @@ async def get_project_metrics(
         "network_out_latest": round(net_out_vals[-1], 2) if net_out_vals else None,
     }
 
-    # Project-scoped Alarms
+    # Project-scoped Alarms (optionally filtered to selected resource)
+    alarm_stmt = select(Alert).filter(Alert.project_id == proj.id)
+    if resource_id and scoped_ids != resource_ids:
+        alarm_stmt = alarm_stmt.filter(Alert.resource_id.in_(scoped_ids))
     alarms_rows = (
         await db.execute(
-            select(Alert)
-            .filter(Alert.project_id == proj.id)
-            .order_by(desc(Alert.triggered_at))
-            .limit(50)
+            alarm_stmt.order_by(desc(Alert.triggered_at)).limit(50)
         )
     ).scalars().all()
     alarms = [
@@ -605,13 +613,13 @@ async def get_project_metrics(
     allowed_forecast_metrics = {"cpu_usage_percent", "memory_usage_percent", "disk_usage_percent"}
     forecast_metric_name = metric if metric in allowed_forecast_metrics else "cpu_usage_percent"
     forecast_payload: Optional[Dict[str, Any]] = None
-    if resource_ids:
+    if scoped_ids:
         hist_cutoff = datetime.now(timezone.utc) - timedelta(days=7)
         forecast_rows = (
             await db.execute(
                 select(InfrastructureMetric)
                 .filter(
-                    InfrastructureMetric.resource_id.in_(resource_ids),
+                    InfrastructureMetric.resource_id.in_(scoped_ids),
                     InfrastructureMetric.timestamp >= hist_cutoff,
                 )
                 .order_by(InfrastructureMetric.timestamp.asc())
@@ -625,7 +633,7 @@ async def get_project_metrics(
     if proj.provider == "supabase":
         conn = await db.get(CloudConnection, proj.connection_id)
         creds = vault.get_credentials(conn.credential_ref) if conn else None
-        token = creds.get("access_token") if creds else None
+        token = (creds.get("api_token") or creds.get("access_token")) if creds else None
         if token:
             try:
                 connector = get_cloud_connector(
@@ -643,7 +651,7 @@ async def get_project_metrics(
                         resolve_fn,
                         refresh,
                     ),
-                    timeout=5.0,
+                    timeout=12.0,
                 )
             except asyncio.TimeoutError:
                 logger.warning(f"[ProjectsAPI] Supabase telemetry timed out for {proj.external_project_id}")
@@ -711,6 +719,8 @@ async def get_project_resources(project_id: str, db: AsyncSession = Depends(get_
                 region=r.region,
                 status=r.status,
                 instance_type=r.instance_type,
+                ip_address=r.ip_address,
+                private_ip=r.private_ip,
                 last_collected_at=r.last_collected_at,
                 latest_cpu=lm.cpu_usage_percent if (lm and "cpu" in cap.supported_metrics) else None,
                 latest_memory=lm.memory_usage_percent if (lm and "memory" in cap.supported_metrics) else None,

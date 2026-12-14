@@ -550,11 +550,18 @@ class ApiService {
     projectId: string,
     minutes: number = 60,
     metric: string = 'cpu_usage_percent',
-    refresh: boolean = false
+    refresh: boolean = false,
+    resourceId?: string | null
   ): Promise<ProjectMetricsResponse> {
-    return this.request<ProjectMetricsResponse>(
-      `/projects/${projectId}/metrics?minutes=${minutes}&metric=${encodeURIComponent(metric)}&refresh=${refresh}`
-    );
+    const params = new URLSearchParams({
+      minutes: String(minutes),
+      metric,
+      refresh: String(refresh),
+    });
+    if (resourceId) {
+      params.set('resource_id', resourceId);
+    }
+    return this.request<ProjectMetricsResponse>(`/projects/${projectId}/metrics?${params.toString()}`);
   }
 
   public getProjectResources(projectId: string): Promise<ProjectResourceSummary[]> {

@@ -395,6 +395,16 @@ pgbouncer_databases_current_connections{database="postgres"} 8
     assert "mean_query_exec_time_ms" not in minimal
     assert "api_requests_total" not in minimal
 
+    # Database size sums across all non-template0 databases (matching Supabase Dashboard DATABASE metric)
+    multi_db_prom = (
+        'pg_database_size_mb{datname="postgres"} 10.6\n'
+        'pg_database_size_mb{datname="_supabase"} 7.1\n'
+        'pg_database_size_mb{datname="template1"} 7.5\n'
+        'pg_database_size_mb{datname="template0"} 7.4\n'
+    )
+    multi_db = parse_supabase_prometheus_db_metrics(multi_db_prom)
+    assert multi_db["database_size_mb"] == 25.2
+
 
 def test_legacy_sqlite_migration_preserves_existing_rows(tmp_path: Path):
     legacy_db = tmp_path / "legacy_cloudsentinel.db"
@@ -460,3 +470,235 @@ def test_legacy_sqlite_migration_preserves_existing_rows(tmp_path: Path):
         count_res = sa_conn.execute(text("SELECT count(*) FROM cloud_resources")).scalar()
         assert count_res == 1
     eng.dispose()
+
+
+def test_supabase_project_metrics_reads_api_token_from_vault():
+    init_database()
+    prefix = uuid.uuid4().hex[:8]
+    now = datetime.now(timezone.utc)
+    with SyncSessionLocal() as session:
+        supa_conn = CloudConnection(
+            name=f"Supabase Vault Test {prefix}",
+            provider="supabase",
+            account_id=f"sb-{prefix}",
+            credential_ref=f"ref-sb-vault-{prefix}",
+            region="ap-northeast-1",
+            status="connected",
+            last_sync_at=now,
+        )
+        session.add(supa_conn)
+        session.flush()
+        res = CloudResource(
+            connection_id=supa_conn.id,
+            provider="supabase",
+            resource_id=f"supabase-proj{prefix}",
+            resource_name=f"VaultProj {prefix}",
+            resource_type="managed_postgres",
+            region="ap-northeast-1",
+            status="running",
+            last_collected_at=now,
+        )
+        session.add(res)
+        session.commit()
+        conn_id = supa_conn.id
+
+    try:
+        projects = client.get(f"/api/v1/projects?provider=supabase&search={prefix}", headers=HEADERS).json()
+        assert len(projects) == 1
+        proj_id = projects[0]["id"]
+
+        captured_tokens = []
+
+        def fake_collect(token, project_ref, resolve_fn, refresh):
+            captured_tokens.append(token)
+            return SupabaseDeepTelemetry(
+                available=True,
+                project_ref=project_ref,
+                active_backends=7,
+                database_size_mb=42.5,
+                api_requests_total=128,
+            )
+
+        with patch("app.api.v1.routes_projects.vault.get_credentials", return_value={"api_token": "sbp_secret_test"}), patch(
+            "app.api.v1.routes_projects.collect_supabase_deep_telemetry", side_effect=fake_collect
+        ):
+            resp = client.get(f"/api/v1/projects/{proj_id}/metrics?minutes=60", headers=HEADERS)
+            assert resp.status_code == 200
+            body = resp.json()
+            assert captured_tokens == ["sbp_secret_test"]
+            assert body["supabase_telemetry"]["available"] is True
+            assert body["supabase_telemetry"]["active_backends"] == 7
+            assert body["supabase_telemetry"]["database_size_mb"] == 42.5
+            assert body["supabase_telemetry"]["api_requests_total"] == 128
+    finally:
+        client.delete(f"/api/v1/connections/{conn_id}", headers=HEADERS)
+
+
+def test_collect_supabase_deep_telemetry_sql_fallback():
+    from unittest.mock import MagicMock
+    from app.cloud.supabase.telemetry import collect_supabase_deep_telemetry, clear_telemetry_cache
+
+    ref = f"testref{uuid.uuid4().hex[:6]}"
+    clear_telemetry_cache(ref)
+
+    def _resp(status_code: int, payload):
+        r = MagicMock()
+        r.status_code = status_code
+        r.json.return_value = payload
+        r.text = ""
+        return r
+
+    def _get(url, **kwargs):
+        if url.endswith("usage.api-requests-count"):
+            return _resp(200, {"result": [{"count": 0}]})
+        if url.endswith("usage.api-counts"):
+            return _resp(
+                200,
+                {
+                    "result": [
+                        {
+                            "timestamp": "2026-12-14T05:00:00Z",
+                            "total_rest_requests": 15,
+                            "total_auth_requests": 3,
+                            "total_realtime_requests": 2,
+                            "total_storage_requests": 1,
+                        }
+                    ]
+                },
+            )
+        if url.endswith("/storage/buckets"):
+            return _resp(200, [])
+        if "/advisors/" in url:
+            return _resp(200, {"lints": []})
+        return _resp(404, {})
+
+    def _post(url, **kwargs):
+        q = (kwargs.get("json") or {}).get("query", "")
+        if "pg_stat_activity" in q:
+            return _resp(200, [{"state": "active", "count": 2}, {"state": "idle", "count": 4}])
+        if "FROM pg_stat_statements WHERE" in q or "WHERE calls > 0" in q:
+            return _resp(200, [{"query": "SELECT 1", "calls": 10, "mean_exec_time_ms": 1.5, "total_exec_time_ms": 15.0, "rows": 10}])
+        if "pg_stat_database" in q:
+            return _resp(
+                200,
+                [
+                    {
+                        "active_backends": 6,
+                        "xact_commit_total": 500.0,
+                        "xact_rollback_total": 1.0,
+                        "deadlocks_total": 0.0,
+                        "conflicts_total": 0.0,
+                        "blks_hit_total": 990.0,
+                        "blks_read_total": 10.0,
+                        "database_size_mb": 31.45,
+                    }
+                ],
+            )
+        if "sum(calls)" in q:
+            return _resp(200, [{"total_queries": 100.0, "total_query_time_seconds": 0.25}])
+        return _resp(404, {})
+
+    with patch("app.cloud.supabase.telemetry.httpx.Client") as mock_client_cls:
+        mock_http = MagicMock()
+        mock_http.get.side_effect = _get
+        mock_http.post.side_effect = _post
+        mock_client_cls.return_value.__enter__.return_value = mock_http
+
+        tele = collect_supabase_deep_telemetry("sbp_test_token", ref, resolve_secret_fn=None, force_refresh=True)
+        assert tele.available is True
+        assert tele.active_backends == 6
+        assert tele.cache_hit_ratio_percent == 99.0
+        assert tele.database_size_mb == 31.45
+        assert tele.api_requests_total == 21
+        assert tele.pg_stat_statements_available is True
+        assert tele.total_queries == 100.0
+        assert tele.mean_query_exec_time_ms == 2.5
+
+
+def test_project_metrics_optional_resource_id_scoping():
+    init_database()
+    prefix = uuid.uuid4().hex[:8]
+    now = datetime.now(timezone.utc)
+    with SyncSessionLocal() as session:
+        conn = CloudConnection(
+            name=f"Render Multi {prefix}",
+            provider="render",
+            account_id=f"rnd-{prefix}",
+            credential_ref=f"ref-rnd-{prefix}",
+            region="oregon",
+            status="connected",
+            last_sync_at=now,
+        )
+        session.add(conn)
+        session.flush()
+
+        r1 = CloudResource(
+            connection_id=conn.id,
+            provider="render",
+            resource_id=f"srv-one-{prefix}",
+            resource_name="api-one",
+            resource_type="web_service",
+            region="oregon",
+            status="running",
+            ip_address="https://api-one.onrender.com",
+            last_collected_at=now,
+        )
+        r2 = CloudResource(
+            connection_id=conn.id,
+            provider="render",
+            resource_id=f"srv-two-{prefix}",
+            resource_name="worker-two",
+            resource_type="background_worker",
+            region="oregon",
+            status="stopped",
+            last_collected_at=now,
+        )
+        session.add_all([r1, r2])
+        session.flush()
+
+        session.add_all(
+            [
+                InfrastructureMetric(
+                    resource_id=r1.id,
+                    timestamp=now - timedelta(minutes=5),
+                    cpu_usage_percent=22.5,
+                    memory_usage_percent=40.0,
+                    source="render_metrics_api",
+                ),
+                InfrastructureMetric(
+                    resource_id=r2.id,
+                    timestamp=now - timedelta(minutes=4),
+                    cpu_usage_percent=77.5,
+                    memory_usage_percent=80.0,
+                    source="render_metrics_api",
+                ),
+            ]
+        )
+        session.add(
+            Alert(
+                resource_id=r2.id,
+                rule_name=f"Worker High CPU {prefix}",
+                metric_name="cpu_usage_percent",
+                threshold=70.0,
+                observed_value=77.5,
+                severity="warning",
+                status="firing",
+                triggered_at=now - timedelta(minutes=2),
+            )
+        )
+        session.commit()
+        conn_id, r1_id = conn.id, r1.id
+
+    try:
+        projects = client.get(f"/api/v1/projects?provider=render&search={prefix}", headers=HEADERS).json()
+        assert len(projects) == 1
+        proj_id = projects[0]["id"]
+
+        scoped = client.get(f"/api/v1/projects/{proj_id}/metrics?minutes=60&resource_id={r1_id}", headers=HEADERS).json()
+        assert len(scoped["resources"]) == 2
+        assert scoped["resources"][0]["ip_address"] == "https://api-one.onrender.com"
+        assert scoped["sample_count"] == 1
+        assert scoped["summary"]["cpu_latest"] == 22.5
+        assert scoped["alarms"] == []
+    finally:
+        client.delete(f"/api/v1/connections/{conn_id}", headers=HEADERS)

@@ -51,6 +51,8 @@ class ProjectResourceSummary(BaseModel):
     region: str
     status: str
     instance_type: Optional[str] = None
+    ip_address: Optional[str] = None
+    private_ip: Optional[str] = None
     last_collected_at: Optional[datetime] = None
     latest_cpu: Optional[float] = None
     latest_memory: Optional[float] = None

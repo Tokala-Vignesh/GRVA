@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   Cpu,
   Database,
+  Globe,
   HardDrive,
+  Layers,
   MemoryStick,
   Network,
   RefreshCw,
@@ -25,11 +27,15 @@ import { ChartContainer } from '../components/charts/ChartContainer';
 import { ObservabilityAreaChart } from '../components/charts/ObservabilityAreaChart';
 import { ObservabilityBarChart } from '../components/charts/ObservabilityBarChart';
 import { CHART_COLORS } from '../components/charts/chartTheme';
-import { useToast } from '../components/common/ToastContainer';
 import {
   formatBytesCompact,
   formatRelativeTime,
+  formatResourceMetricCell,
+  formatResourceTypeLabel,
   formatUtcTimestamp,
+  getComputeMetricStatus,
+  getResourceCategory,
+  parseUtcDate,
 } from '../utils/projectFormatters';
 
 const TIME_RANGE_MINUTES: Record<TimeRangeValue, number> = {
@@ -65,11 +71,11 @@ const ALL_COMPUTE_TABS: MetricTabSpec[] = [
 export const ProjectMetricsPage: React.FC = () => {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
-  const { pushToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedResourceId = searchParams.get('resource') || null;
 
   const [data, setData] = useState<ProjectMetricsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [collecting, setCollecting] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,6 +83,16 @@ export const ProjectMetricsPage: React.FC = () => {
   const [selectedMetric, setSelectedMetric] = useState<SeriesMetricKey>('cpu_usage_percent');
   const prevProjectIdRef = useRef<string | undefined>(undefined);
   const requestSeqRef = useRef<number>(0);
+
+  const handleSelectResource = (resId: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (resId) {
+      next.set('resource', resId);
+    } else {
+      next.delete('resource');
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const fetchMetrics = useCallback(
     async (opts?: { forceRefresh?: boolean; silent?: boolean; metricOverride?: SeriesMetricKey }) => {
@@ -93,7 +109,8 @@ export const ProjectMetricsPage: React.FC = () => {
           projectId,
           minutes,
           metricToUse,
-          Boolean(opts?.forceRefresh)
+          Boolean(opts?.forceRefresh),
+          selectedResourceId
         );
         if (requestSeqRef.current === reqId) {
           setData(res);
@@ -109,7 +126,7 @@ export const ProjectMetricsPage: React.FC = () => {
         }
       }
     },
-    [projectId, timeRange, selectedMetric]
+    [projectId, timeRange, selectedMetric, selectedResourceId]
   );
 
   useEffect(() => {
@@ -125,28 +142,7 @@ export const ProjectMetricsPage: React.FC = () => {
     } else {
       fetchMetrics({ silent: data !== null });
     }
-  }, [projectId, timeRange, selectedMetric, fetchMetrics]);
-
-  const handleCollectNow = async () => {
-    if (!projectId) return;
-    setCollecting(true);
-    setError(null);
-    try {
-      const result = await api.collectProjectMetrics(projectId);
-      pushToast({
-        tone: 'success',
-        title: 'Live collection complete',
-        description: `Ingested ${result.collected_samples} metric sample(s).`,
-      });
-      await fetchMetrics({ forceRefresh: true, silent: true });
-    } catch (err: any) {
-      const msg = err?.message || 'Live collection failed for this project.';
-      setError(msg);
-      pushToast({ tone: 'error', title: 'Collection failed', description: msg });
-    } finally {
-      setCollecting(false);
-    }
-  };
+  }, [projectId, timeRange, selectedMetric, selectedResourceId, fetchMetrics]);
 
   const supportedTabs = useMemo(() => {
     if (!data) return ALL_COMPUTE_TABS;
@@ -169,10 +165,10 @@ export const ProjectMetricsPage: React.FC = () => {
   const chartSeries = useMemo(() => {
     if (!data?.series) return [];
     return data.series.map((pt) => {
-      const dt = new Date(pt.timestamp);
+      const dt = parseUtcDate(pt.timestamp);
       return {
         ...pt,
-        timeLabel: Number.isNaN(dt.getTime())
+        timeLabel: !dt
           ? pt.timestamp
           : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         value: pt[selectedMetric],
@@ -187,16 +183,6 @@ export const ProjectMetricsPage: React.FC = () => {
 
   const headerActions = (
     <>
-      <button
-        type="button"
-        onClick={handleCollectNow}
-        disabled={collecting || loading}
-        className="cs-btn-primary"
-      >
-        <Zap className={`w-3.5 h-3.5 ${collecting ? 'animate-pulse text-amber-300' : ''}`} />
-        {collecting ? 'Collecting...' : 'Collect Now'}
-      </button>
-
       <button
         type="button"
         onClick={() => fetchMetrics({ forceRefresh: true })}
@@ -226,14 +212,38 @@ export const ProjectMetricsPage: React.FC = () => {
 
   if (!data) return null;
 
-  const { project, summary, metric_availability, resources, alarms, forecast, supabase_telemetry } = data;
+  const { project, summary, resources, alarms, forecast, supabase_telemetry } = data;
   const isSupabase = project.provider.toLowerCase() === 'supabase';
   const supported = new Set(project.supported_metrics || []);
 
-  const renderAvailabilityValue = (val: number | null | undefined, available: boolean, unit = '%') => {
-    if (val !== null && val !== undefined) return `${val.toFixed(1)}${unit}`;
-    return available ? 'No samples' : 'Not collected';
+  const selectedResource =
+    (selectedResourceId ? resources.find((r) => r.id === selectedResourceId || r.resource_id === selectedResourceId) : null) ||
+    null;
+  const activeResource = selectedResource || (resources.length === 1 ? resources[0] : null);
+  const scopedResources = activeResource ? [activeResource] : resources;
+  const resourceCategory = getResourceCategory(
+    activeResource?.resource_type || resources[0]?.resource_type,
+    project.provider
+  );
+
+  const allResourcesStopped =
+    scopedResources.length > 0 &&
+    scopedResources.every((r) => ['stopped', 'paused', 'inactive', 'terminated', 'suspended'].includes((r.status || '').toLowerCase()));
+
+  const cpuFallback = getComputeMetricStatus('cpu', project, scopedResources, timeRange);
+  const memFallback = getComputeMetricStatus('memory', project, scopedResources, timeRange);
+  const diskFallback = getComputeMetricStatus('disk', project, scopedResources, timeRange);
+  const netFallback = getComputeMetricStatus('network', project, scopedResources, timeRange);
+
+  const firingAlarmsCount = alarms.filter((a) => a.status === 'firing').length;
+  const runningResourcesCount = scopedResources.filter((r) =>
+    ['running', 'ready', 'warning', 'degraded', 'healthy', 'active'].includes((r.status || '').toLowerCase())
+  ).length;
+  const formatStateLabel = (status?: string | null) => {
+    const s = (status || 'unknown').toLowerCase();
+    return s.charAt(0).toUpperCase() + s.slice(1);
   };
+  const activeEndpoint = activeResource?.ip_address || activeResource?.private_ip || null;
 
   return (
     <ProjectWorkspaceLayout project={project} activeTab="metrics" headerActions={headerActions}>
@@ -241,134 +251,321 @@ export const ProjectMetricsPage: React.FC = () => {
         <ErrorBanner title="Metric refresh warning" message={error} onRetry={() => fetchMetrics({ forceRefresh: true })} />
       )}
 
+      {resources.length > 0 && (
+        <div className="cs-card p-3.5 space-y-3">
+          {resources.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1.5 inline-flex items-center gap-1">
+                <Layers className="w-3.5 h-3.5" />
+                Scope:
+              </span>
+              <button
+                type="button"
+                onClick={() => handleSelectResource(null)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                  !selectedResource
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                All Resources ({resources.length})
+              </button>
+              {resources.map((r) => {
+                const isSelected = activeResource?.id === r.id;
+                const st = (r.status || '').toLowerCase();
+                const dotColor =
+                  st === 'running' || st === 'ready' || st === 'healthy'
+                    ? 'bg-emerald-500'
+                    : st === 'warning' || st === 'degraded'
+                    ? 'bg-amber-500'
+                    : st === 'stopped' || st === 'paused'
+                    ? 'bg-slate-400'
+                    : 'bg-rose-500';
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => handleSelectResource(r.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                      isSelected
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+                    <span className="truncate max-w-[180px]">{r.resource_name}</span>
+                    <span className={`text-[10px] ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>
+                      {formatResourceTypeLabel(r.resource_type)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeResource ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs bg-slate-50/80 border border-slate-100 rounded-xl px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span className="font-bold text-slate-900 truncate">{activeResource.resource_name}</span>
+                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-700">
+                  {formatResourceTypeLabel(activeResource.resource_type)}
+                </span>
+                <StatusBadge label={activeResource.status} tone={inferStatusTone(activeResource.status)} dot />
+                {activeResource.instance_type && (
+                  <span className="font-mono text-[11px] text-slate-500">{activeResource.instance_type}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <Globe className="w-3 h-3 text-slate-400" />
+                  {activeResource.region}
+                </span>
+                {activeEndpoint && (
+                  <span className="font-mono text-slate-600 truncate max-w-[260px]" title={activeEndpoint}>
+                    {activeEndpoint}
+                  </span>
+                )}
+                <span title={formatUtcTimestamp(activeResource.last_collected_at)}>
+                  Polled {formatRelativeTime(activeResource.last_collected_at)}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
+              <span>
+                Showing combined telemetry across <strong>{resources.length}</strong> resources ({runningResourcesCount} running). Select a resource above to inspect its dedicated metrics.
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {isSupabase ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
-            label="PostgreSQL Activity"
+            label="Database Compute"
+            value={
+              summary.cpu_latest !== null && summary.cpu_latest !== undefined
+                ? `${summary.cpu_latest.toFixed(1)}% CPU`
+                : cpuFallback.value
+            }
+            subtext={`Memory: ${
+              summary.memory_latest !== null && summary.memory_latest !== undefined
+                ? `${summary.memory_latest.toFixed(1)}%`
+                : memFallback.value
+            } · Disk: ${
+              summary.disk_latest !== null && summary.disk_latest !== undefined
+                ? `${summary.disk_latest.toFixed(1)}%`
+                : diskFallback.value
+            }`}
+            icon={<Cpu className="w-4 h-4 text-blue-600" />}
+          />
+          <MetricCard
+            label="DB Connections & Cache"
             value={
               supabase_telemetry?.active_backends !== null && supabase_telemetry?.active_backends !== undefined
-                ? `${supabase_telemetry.active_backends} backends`
-                : 'Unavailable'
+                ? `${supabase_telemetry.active_backends} active`
+                : supabase_telemetry && !supabase_telemetry.available
+                ? project.connection_status === 'error'
+                  ? 'Sync Error'
+                  : 'Telemetry Offline'
+                : formatStateLabel(activeResource?.status || project.health_status)
             }
-            subtext={`Cache Hit: ${
+            subtext={
               supabase_telemetry?.cache_hit_ratio_percent !== null &&
               supabase_telemetry?.cache_hit_ratio_percent !== undefined
-                ? `${supabase_telemetry.cache_hit_ratio_percent}%`
-                : 'N/A'
-            }`}
+                ? `Cache Hit: ${supabase_telemetry.cache_hit_ratio_percent}%${
+                    supabase_telemetry.pgbouncer_max_connections
+                      ? ` · Pool ${supabase_telemetry.pgbouncer_current_connections ?? supabase_telemetry.active_backends ?? 0}/${supabase_telemetry.pgbouncer_max_connections}`
+                      : ''
+                  }`
+                : supabase_telemetry && !supabase_telemetry.available
+                ? supabase_telemetry.error || 'Management API unreachable'
+                : 'No block reads recorded'
+            }
             icon={<Activity className="w-4 h-4 text-emerald-600" />}
           />
           <MetricCard
-            label="SQL Query Execution"
+            label="Query Latency & API"
             value={
               supabase_telemetry?.mean_query_exec_time_ms !== null &&
               supabase_telemetry?.mean_query_exec_time_ms !== undefined
                 ? `${supabase_telemetry.mean_query_exec_time_ms.toFixed(2)} ms`
                 : supabase_telemetry?.pg_stat_statements_available
                 ? '0.00 ms'
-                : 'Unavailable'
+                : supabase_telemetry?.api_requests_total !== null && supabase_telemetry?.api_requests_total !== undefined
+                ? `${supabase_telemetry.api_requests_total.toLocaleString()} API reqs`
+                : supabase_telemetry && !supabase_telemetry.available
+                ? 'API Offline'
+                : 'Not Enabled'
             }
-            subtext={`Total Queries: ${
+            subtext={`${
               supabase_telemetry?.total_queries !== null && supabase_telemetry?.total_queries !== undefined
-                ? supabase_telemetry.total_queries.toLocaleString()
-                : 'Extension not reporting'
+                ? `${supabase_telemetry.total_queries.toLocaleString()} SQL queries`
+                : 'pg_stat_statements disabled'
+            } · ${
+              supabase_telemetry?.api_requests_total !== null && supabase_telemetry?.api_requests_total !== undefined
+                ? `${supabase_telemetry.api_requests_total.toLocaleString()} API reqs`
+                : 'No API data'
             }`}
-            icon={<Database className="w-4 h-4 text-blue-600" />}
+            icon={<Database className="w-4 h-4 text-indigo-600" />}
           />
           <MetricCard
-            label="API Requests"
-            value={
-              supabase_telemetry?.api_requests_total !== null &&
-              supabase_telemetry?.api_requests_total !== undefined
-                ? supabase_telemetry.api_requests_total.toLocaleString()
-                : 'Unavailable'
-            }
-            subtext={`DB Rollbacks / Deadlocks: ${supabase_telemetry?.xact_rollback_total ?? 0} / ${supabase_telemetry?.deadlocks_total ?? 0}`}
-            icon={<Zap className="w-4 h-4 text-amber-500" />}
-          />
-          <MetricCard
-            label="Storage Usage"
+            label="Storage & Health"
             value={
               supabase_telemetry?.database_size_mb !== null && supabase_telemetry?.database_size_mb !== undefined
                 ? `${supabase_telemetry.database_size_mb.toFixed(1)} MB`
-                : 'Unavailable'
+                : summary.disk_latest !== null && summary.disk_latest !== undefined
+                ? `${summary.disk_latest.toFixed(1)}% Disk`
+                : project.connection_status === 'connected'
+                ? 'No Storage Data'
+                : 'API Offline'
             }
+            tone={firingAlarmsCount > 0 ? 'warning' : 'default'}
             subtext={`WAL: ${
               supabase_telemetry?.wal_size_mb !== null && supabase_telemetry?.wal_size_mb !== undefined
                 ? `${supabase_telemetry.wal_size_mb.toFixed(1)} MB`
-                : 'N/A'
-            } · Disk: ${
-              summary.disk_latest !== null && summary.disk_latest !== undefined
-                ? `${summary.disk_latest.toFixed(1)}%`
-                : 'N/A'
-            }`}
+                : '0.0 MB'
+            } · ${firingAlarmsCount} alert${firingAlarmsCount === 1 ? '' : 's'} · ${supabase_telemetry?.deadlocks_total ?? 0} deadlocks`}
             icon={<HardDrive className="w-4 h-4 text-purple-600" />}
           />
         </div>
       ) : (
-        <div className={`grid grid-cols-1 sm:grid-cols-2 ${supported.has('disk') ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-4`}>
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            supported.has('disk') ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+          } gap-4`}
+        >
+          <MetricCard
+            label={
+              activeResource
+                ? `${formatResourceTypeLabel(activeResource.resource_type)} Status`
+                : `${project.provider_display_name} Fleet`
+            }
+            value={
+              activeResource
+                ? formatStateLabel(activeResource.status)
+                : `${runningResourcesCount}/${scopedResources.length} running`
+            }
+            tone={
+              activeResource
+                ? inferStatusTone(activeResource.status) === 'healthy'
+                  ? 'healthy'
+                  : inferStatusTone(activeResource.status) === 'warning'
+                  ? 'warning'
+                  : inferStatusTone(activeResource.status) === 'critical'
+                  ? 'critical'
+                  : 'default'
+                : runningResourcesCount === scopedResources.length && scopedResources.length > 0
+                ? 'healthy'
+                : 'default'
+            }
+            subtext={
+              activeResource
+                ? `${activeResource.instance_type || activeResource.region}${
+                    activeEndpoint ? ` · ${activeEndpoint}` : ''
+                  }`
+                : `${scopedResources.length - runningResourcesCount} stopped/other · ${project.region}`
+            }
+            icon={<Server className="w-4 h-4 text-slate-600" />}
+          />
           {supported.has('cpu') && (
             <MetricCard
               label="CPU Utilization"
-              value={renderAvailabilityValue(summary.cpu_latest, metric_availability.cpu)}
-              subtext={`Window avg: ${summary.cpu_avg !== null && summary.cpu_avg !== undefined ? `${summary.cpu_avg}%` : '—'}`}
+              value={
+                summary.cpu_latest !== null && summary.cpu_latest !== undefined
+                  ? `${summary.cpu_latest.toFixed(1)}%`
+                  : cpuFallback.value
+              }
+              subtext={
+                summary.cpu_latest !== null && summary.cpu_latest !== undefined
+                  ? `Window avg: ${summary.cpu_avg !== null && summary.cpu_avg !== undefined ? `${summary.cpu_avg}%` : '—'}`
+                  : cpuFallback.subtext
+              }
               icon={<Cpu className="w-4 h-4 text-blue-600" />}
             />
           )}
           {supported.has('memory') && (
             <MetricCard
               label="Memory Utilization"
-              value={renderAvailabilityValue(summary.memory_latest, metric_availability.memory)}
+              value={
+                summary.memory_latest !== null && summary.memory_latest !== undefined
+                  ? `${summary.memory_latest.toFixed(1)}%`
+                  : memFallback.value
+              }
               subtext={
-                metric_availability.memory
+                summary.memory_latest !== null && summary.memory_latest !== undefined
                   ? `Window avg: ${summary.memory_avg ?? '—'}%`
-                  : ['aws', 'azure', 'gcp'].includes(project.provider.toLowerCase())
-                  ? 'Requires host memory agent'
-                  : 'No running metric samples'
+                  : memFallback.subtext
               }
               icon={<MemoryStick className="w-4 h-4 text-purple-600" />}
             />
           )}
-          {supported.has('disk') && (
+          {supported.has('disk') && resourceCategory !== 'web' && (
             <MetricCard
               label="Disk Utilization"
-              value={renderAvailabilityValue(summary.disk_latest, metric_availability.disk)}
-              subtext={metric_availability.disk ? `Window avg: ${summary.disk_avg ?? '—'}%` : 'Requires host disk agent'}
+              value={
+                summary.disk_latest !== null && summary.disk_latest !== undefined
+                  ? `${summary.disk_latest.toFixed(1)}%`
+                  : diskFallback.value
+              }
+              subtext={
+                summary.disk_latest !== null && summary.disk_latest !== undefined
+                  ? `Window avg: ${summary.disk_avg ?? '—'}%`
+                  : diskFallback.subtext
+              }
               icon={<HardDrive className="w-4 h-4 text-emerald-600" />}
             />
           )}
           {(supported.has('network_in') || supported.has('network_out')) && (
             <MetricCard
-              label="Network I/O"
+              label={resourceCategory === 'web' ? 'Traffic & Alerts' : 'Network I/O'}
               value={
-                metric_availability.network_in || metric_availability.network_out
+                summary.network_in_latest !== null && summary.network_in_latest !== undefined
                   ? `In ${formatBytesCompact(summary.network_in_latest)}`
-                  : 'No samples'
+                  : summary.network_out_latest !== null && summary.network_out_latest !== undefined
+                  ? `Out ${formatBytesCompact(summary.network_out_latest)}`
+                  : resourceCategory === 'web' && firingAlarmsCount > 0
+                  ? `${firingAlarmsCount} firing`
+                  : netFallback.value
               }
-              subtext={`Out: ${formatBytesCompact(summary.network_out_latest)}`}
+              tone={resourceCategory === 'web' && firingAlarmsCount > 0 ? 'critical' : 'default'}
+              subtext={
+                summary.network_in_latest !== null && summary.network_in_latest !== undefined
+                  ? `Out: ${formatBytesCompact(summary.network_out_latest)} · ${firingAlarmsCount} alerts`
+                  : summary.network_out_latest !== null && summary.network_out_latest !== undefined
+                  ? `In: ${formatBytesCompact(summary.network_in_latest)} · ${firingAlarmsCount} alerts`
+                  : `${netFallback.subtext} · ${firingAlarmsCount} alerts`
+              }
               icon={<Network className="w-4 h-4 text-sky-600" />}
             />
           )}
-          <MetricCard
-            label={project.alert_source_label}
-            value={`${alarms.filter((a) => a.status === 'firing').length} firing`}
-            tone={alarms.some((a) => a.status === 'firing') ? 'critical' : 'default'}
-            subtext={`${alarms.length} total recorded`}
-            icon={
-              <ShieldAlert
-                className={`w-4 h-4 ${alarms.some((a) => a.status === 'firing') ? 'text-rose-500' : 'text-slate-400'}`}
-              />
-            }
-          />
+          {resourceCategory !== 'web' && (
+            <MetricCard
+              label={project.alert_source_label}
+              value={`${firingAlarmsCount} firing`}
+              tone={firingAlarmsCount > 0 ? 'critical' : 'default'}
+              subtext={`${alarms.length} total recorded`}
+              icon={
+                <ShieldAlert
+                  className={`w-4 h-4 ${firingAlarmsCount > 0 ? 'text-rose-500' : 'text-slate-400'}`}
+                />
+              }
+            />
+          )}
         </div>
       )}
 
       <ChartContainer
-        title={`${project.name} — ${activeTabSpec.label}`}
+        title={`${activeResource ? activeResource.resource_name : project.name} — ${activeTabSpec.label}`}
         subtitle={`Window: ${timeRange} · ${project.provider.toUpperCase()} (${data.sample_count} samples in SQLite WAL storage)`}
         isEmpty={nonNullPointsCount === 0}
-        emptyTitle={`No ${activeTabSpec.label} data collected in this ${timeRange} window`}
-        emptyDescription="Click Collect Now above to poll live telemetry from this project, or widen the time range to 6h / 24h."
+        emptyTitle={`No ${activeTabSpec.label} samples in this ${timeRange} window`}
+        emptyDescription={
+          allResourcesStopped
+            ? 'All resources in this project are currently stopped. Start a resource to resume telemetry collection.'
+            : 'Click Refresh above to check for new telemetry, or widen the time range to 6h / 24h.'
+        }
         actions={supportedTabs.map((tab) => (
           <button
             key={tab.field}
@@ -509,13 +706,13 @@ export const ProjectMetricsPage: React.FC = () => {
                         {supabase_telemetry.database_size_mb !== null &&
                         supabase_telemetry.database_size_mb !== undefined
                           ? `${supabase_telemetry.database_size_mb.toFixed(2)} MB`
-                          : 'Unavailable'}
+                          : 'Not reported'}
                       </span>
                       <span>
                         <strong>WAL Size:</strong>{' '}
                         {supabase_telemetry.wal_size_mb !== null && supabase_telemetry.wal_size_mb !== undefined
                           ? `${supabase_telemetry.wal_size_mb.toFixed(2)} MB`
-                          : 'Unavailable'}
+                          : 'Not reported'}
                       </span>
                       <span>
                         <strong>Storage Buckets:</strong> {supabase_telemetry.storage_buckets.length}
@@ -610,15 +807,18 @@ export const ProjectMetricsPage: React.FC = () => {
                   }
                 >
                   <ObservabilityBarChart
-                    data={supabase_telemetry.api_counts_series.map((b, i) => ({
-                      label: b.timestamp
-                        ? new Date(b.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                        : `#${i + 1}`,
-                      REST: b.total_rest_requests,
-                      Auth: b.total_auth_requests,
-                      Realtime: b.total_realtime_requests,
-                      Storage: b.total_storage_requests,
-                    }))}
+                    data={supabase_telemetry.api_counts_series.map((b, i) => {
+                      const dt = parseUtcDate(b.timestamp);
+                      return {
+                        label: dt
+                          ? dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          : `#${i + 1}`,
+                        REST: b.total_rest_requests,
+                        Auth: b.total_auth_requests,
+                        Realtime: b.total_realtime_requests,
+                        Storage: b.total_storage_requests,
+                      };
+                    })}
                     xKey="label"
                     series={[
                       { dataKey: 'REST', color: CHART_COLORS.green, stackId: 'a' },
@@ -749,41 +949,46 @@ export const ProjectMetricsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {resources.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3">
-                      <p className="font-semibold text-slate-900">{r.resource_name}</p>
-                      <p className="font-mono text-[11px] text-slate-400">{r.resource_id}</p>
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600">{r.resource_type}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{r.region}</td>
-                    <td className="py-2.5 px-3">
-                      <StatusBadge label={r.status} tone={inferStatusTone(r.status)} />
-                    </td>
-                    {supported.has('cpu') && (
-                      <td className="py-2.5 px-3 font-semibold text-slate-800">
-                        {r.latest_cpu !== null && r.latest_cpu !== undefined ? `${r.latest_cpu.toFixed(1)}%` : '—'}
+                {resources.map((r) => {
+                  const isRowSelected = activeResource?.id === r.id;
+                  return (
+                    <tr
+                      key={r.id}
+                      onClick={() => handleSelectResource(isRowSelected && resources.length > 1 ? null : r.id)}
+                      className={`cursor-pointer transition-colors ${
+                        isRowSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <td className="py-2.5 px-3">
+                        <p className="font-semibold text-slate-900">{r.resource_name}</p>
+                        <p className="font-mono text-[11px] text-slate-400">{r.resource_id}</p>
                       </td>
-                    )}
-                    {supported.has('memory') && (
-                      <td className="py-2.5 px-3 text-slate-700">
-                        {r.latest_memory !== null && r.latest_memory !== undefined
-                          ? `${r.latest_memory.toFixed(1)}%`
-                          : 'Not collected'}
+                      <td className="py-2.5 px-3 text-slate-600">{formatResourceTypeLabel(r.resource_type)}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{r.region}</td>
+                      <td className="py-2.5 px-3">
+                        <StatusBadge label={r.status} tone={inferStatusTone(r.status)} />
                       </td>
-                    )}
-                    {supported.has('disk') && (
-                      <td className="py-2.5 px-3 text-slate-700">
-                        {r.latest_disk !== null && r.latest_disk !== undefined
-                          ? `${r.latest_disk.toFixed(1)}%`
-                          : 'Not collected'}
+                      {supported.has('cpu') && (
+                        <td className="py-2.5 px-3 font-semibold text-slate-800">
+                          {formatResourceMetricCell(r.latest_cpu, 'cpu', r, project.provider)}
+                        </td>
+                      )}
+                      {supported.has('memory') && (
+                        <td className="py-2.5 px-3 text-slate-700">
+                          {formatResourceMetricCell(r.latest_memory, 'memory', r, project.provider)}
+                        </td>
+                      )}
+                      {supported.has('disk') && (
+                        <td className="py-2.5 px-3 text-slate-700">
+                          {formatResourceMetricCell(r.latest_disk, 'disk', r, project.provider)}
+                        </td>
+                      )}
+                      <td className="py-2.5 px-3 text-slate-500" title={formatUtcTimestamp(r.last_collected_at)}>
+                        {formatRelativeTime(r.last_collected_at)}
                       </td>
-                    )}
-                    <td className="py-2.5 px-3 text-slate-500" title={formatUtcTimestamp(r.last_collected_at)}>
-                      {formatRelativeTime(r.last_collected_at)}
-                    </td>
-                  </tr>
-                ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

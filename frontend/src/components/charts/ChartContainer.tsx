@@ -20,7 +20,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   actions,
   isEmpty = false,
   emptyTitle = 'No telemetry data available in selected window',
-  emptyDescription = 'Run Collect Now or widen the time range once active telemetry samples arrive.',
+  emptyDescription = 'Click Refresh or widen the time range once active telemetry samples arrive.',
   heightClass = 'h-72',
   children,
 }) => {

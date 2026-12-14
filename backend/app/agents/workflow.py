@@ -1116,6 +1116,7 @@ class CloudSentinelMultiAgentSystem:
             infra = AgentTools.query_infrastructure_status()
             util = AgentTools.query_top_utilized_resources(limit=100)
             all_res = util.get("all_resources") or util.get("resources") or []
+            sec_events = AgentTools.query_security_audit_events(limit=10)
             if resource_id:
                 tel = AgentTools.query_resource_telemetry(resource_id)
                 anom = AgentTools.invoke_ml_anomaly_detector(resource_id)
@@ -1123,12 +1124,27 @@ class CloudSentinelMultiAgentSystem:
                 initial_state["agent_findings"] = [
                     {"agent_name": "InfrastructureMonitoringAgent", "summary": f"Loaded {tel.get('metrics_sample_count', 0)} sample(s).", "details": initial_state["telemetry_data"], "confidence": 0.9},
                     {"agent_name": "AnomalyDetectionAgent", "summary": anom.get("message") or "ML checked.", "details": anom, "confidence": 0.8},
+                    {"agent_name": "SecurityIntelligenceAgent", "summary": f"Evaluated {len(sec_events)} security event(s).", "details": {"events": sec_events}, "confidence": 0.9},
                 ]
             else:
+                anomalies_found = []
+                checked = 0
+                for r in all_res:
+                    res_eval = AgentTools.invoke_ml_anomaly_detector(r["id"])
+                    if res_eval.get("status") == "analyzed":
+                        checked += 1
+                        if res_eval.get("is_anomaly"):
+                            anomalies_found.append({
+                                "resource_name": r["resource_name"],
+                                "resource_id": r["id"],
+                                "provider": r.get("provider"),
+                                **res_eval,
+                            })
                 initial_state["telemetry_data"] = {**infra, "utilization": util, "all_resources": all_res}
                 initial_state["agent_findings"] = [
                     {"agent_name": "InfrastructureMonitoringAgent", "summary": f"Loaded {infra.get('total_resources', 0)} fleet resource(s).", "details": initial_state["telemetry_data"], "confidence": 0.9},
-                    {"agent_name": "AnomalyDetectionAgent", "summary": "Checked fleet baseline.", "details": {"is_anomaly": False, "status": "analyzed", "anomalies": []}, "confidence": 0.8},
+                    {"agent_name": "AnomalyDetectionAgent", "summary": f"Scanned {checked} resource(s): {len(anomalies_found)} anomalies.", "details": {"is_anomaly": len(anomalies_found) > 0, "status": "analyzed", "anomalies": anomalies_found}, "confidence": 0.88},
+                    {"agent_name": "SecurityIntelligenceAgent", "summary": f"Evaluated {len(sec_events)} security event(s).", "details": {"events": sec_events}, "confidence": 0.9},
                 ]
             if agent_id == "remediation_agent":
                 with SyncSessionLocal() as session:
@@ -1349,13 +1365,14 @@ class CloudSentinelMultiAgentSystem:
                 duration_ms = None
                 confidence = live.get("confidence")
             elif live:
-                status = "idle" if live.get("status") in ("completed", "skipped") else live.get("status", "idle")
+                live_st = live.get("status") or "idle"
+                status = live_st if live_st in ("running", "waiting", "completed", "skipped", "failed") else "idle"
                 last_run_at = live.get("completed_at") or live.get("started_at")
                 summary = live.get("summary")
                 duration_ms = live.get("duration_ms")
                 confidence = live.get("confidence")
             elif db_rec:
-                status = "idle"
+                status = "completed"
                 last_run_at = db_rec.created_at.isoformat() if db_rec.created_at else None
                 summary = db_rec.reasoning_trace
                 duration_ms = None

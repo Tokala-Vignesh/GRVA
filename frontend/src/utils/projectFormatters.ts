@@ -1,7 +1,19 @@
+import { CloudProject, ProjectResourceSummary } from '../types';
+
+export function parseUtcDate(isoString?: string | null): Date | null {
+  if (!isoString) return null;
+  const trimmed = isoString.trim();
+  if (!trimmed) return null;
+  const hasZone = /([zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed);
+  const normalized = hasZone ? trimmed : `${trimmed.replace(' ', 'T')}Z`;
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatRelativeTime(isoString?: string | null): string {
   if (!isoString) return 'Never synced';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return 'Unknown';
+  const date = parseUtcDate(isoString);
+  if (!date) return 'Unknown';
   const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);
@@ -14,8 +26,8 @@ export function formatRelativeTime(isoString?: string | null): string {
 
 export function formatUtcTimestamp(isoString?: string | null): string {
   if (!isoString) return 'Never';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return isoString;
+  const date = parseUtcDate(isoString);
+  if (!date) return isoString;
   return date.toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -23,6 +35,156 @@ export function formatUtcTimestamp(isoString?: string | null): string {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+const STOPPED_RESOURCE_STATUSES = new Set(['stopped', 'paused', 'inactive', 'terminated', 'suspended']);
+const RUNNING_RESOURCE_STATUSES = new Set(['running', 'ready', 'warning', 'degraded', 'healthy', 'active']);
+const ERROR_RESOURCE_STATUSES = new Set(['error', 'critical', 'unhealthy', 'failed']);
+
+export type ComputeMetricKind = 'cpu' | 'memory' | 'disk' | 'network';
+
+export function getComputeMetricStatus(
+  kind: ComputeMetricKind,
+  project: CloudProject,
+  resources: ProjectResourceSummary[],
+  timeRange: string
+): { value: string; subtext: string } {
+  const total = resources.length;
+  if (total === 0) {
+    return { value: 'No resources', subtext: 'No discovered resources' };
+  }
+
+  const connStatus = (project.connection_status || '').toLowerCase();
+  if (connStatus === 'error') {
+    return { value: 'Sync error', subtext: 'Check connection credentials' };
+  }
+  if (connStatus === 'disconnected') {
+    return { value: 'Disconnected', subtext: 'Connection is disconnected' };
+  }
+
+  const runningCount = resources.filter((r) => RUNNING_RESOURCE_STATUSES.has((r.status || '').toLowerCase())).length;
+  const stoppedCount = resources.filter((r) => STOPPED_RESOURCE_STATUSES.has((r.status || '').toLowerCase())).length;
+  const errorCount = resources.filter((r) => ERROR_RESOURCE_STATUSES.has((r.status || '').toLowerCase())).length;
+  const collectedCount = resources.filter((r) => Boolean(r.last_collected_at)).length;
+
+  if (runningCount === 0 && stoppedCount > 0) {
+    return {
+      value: 'Stopped',
+      subtext: `${stoppedCount} of ${total} resource${total === 1 ? '' : 's'} stopped`,
+    };
+  }
+  if (runningCount === 0 && errorCount > 0) {
+    return {
+      value: 'Unhealthy',
+      subtext: `${errorCount} resource${errorCount === 1 ? '' : 's'} in error state`,
+    };
+  }
+  if (collectedCount === 0) {
+    return {
+      value: 'Pending poll',
+      subtext: 'Awaiting first metric collection',
+    };
+  }
+
+  const provider = (project.provider || '').toLowerCase();
+  if (['aws', 'azure', 'gcp'].includes(provider) && (kind === 'memory' || kind === 'disk')) {
+    return {
+      value: 'Agent required',
+      subtext: `Requires host ${kind} agent`,
+    };
+  }
+
+  return {
+    value: 'Idle',
+    subtext:
+      kind === 'network'
+        ? `No traffic in ${timeRange} · ${runningCount} running`
+        : `${runningCount} running · 0 samples in ${timeRange}`,
+  };
+}
+
+export function formatResourceMetricCell(
+  value: number | null | undefined,
+  kind: 'cpu' | 'memory' | 'disk',
+  resource: ProjectResourceSummary,
+  provider: string
+): string {
+  if (value !== null && value !== undefined) {
+    return `${value.toFixed(1)}%`;
+  }
+  const st = (resource.status || '').toLowerCase();
+  if (STOPPED_RESOURCE_STATUSES.has(st)) {
+    return st === 'paused' ? 'Paused' : 'Stopped';
+  }
+  if (ERROR_RESOURCE_STATUSES.has(st)) {
+    return 'Error';
+  }
+  if (!resource.last_collected_at) {
+    return 'Pending poll';
+  }
+  if (['aws', 'azure', 'gcp'].includes((provider || '').toLowerCase()) && (kind === 'memory' || kind === 'disk')) {
+    return 'Agent required';
+  }
+  return 'Idle';
+}
+
+const RESOURCE_TYPE_LABELS: Record<string, string> = {
+  virtual_machine: 'Virtual Machine',
+  ec2_instance: 'EC2 Instance',
+  compute_instance: 'Compute Instance',
+  droplet: 'Droplet',
+  server: 'Cloud Server',
+  private_host: 'Private Server',
+  managed_postgres: 'Managed PostgreSQL',
+  managed_database: 'Managed Database',
+  postgresql: 'PostgreSQL',
+  supabase_project: 'Supabase PostgreSQL',
+  redis_key_value: 'Redis Key-Value',
+  web_service: 'Web Service',
+  static_site: 'Static Site',
+  private_service: 'Private Service',
+  background_worker: 'Background Worker',
+  cron_job: 'Cron Job',
+  vercel_project: 'Vercel Deployment',
+  serverless_function: 'Serverless Function',
+  container: 'Container',
+  pod: 'Kubernetes Pod',
+  deployment: 'Deployment',
+  fly_machine: 'Fly Machine',
+  dns_zone: 'DNS Zone',
+  worker_script: 'Edge Worker',
+};
+
+export function formatResourceTypeLabel(resourceType?: string | null): string {
+  if (!resourceType) return 'Resource';
+  const key = resourceType.toLowerCase();
+  if (RESOURCE_TYPE_LABELS[key]) return RESOURCE_TYPE_LABELS[key];
+  return resourceType
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export type ResourceCategory = 'database' | 'web' | 'container' | 'serverless' | 'compute';
+
+export function getResourceCategory(resourceType?: string | null, provider?: string | null): ResourceCategory {
+  const rt = (resourceType || '').toLowerCase();
+  const prov = (provider || '').toLowerCase();
+  if (
+    prov === 'supabase' ||
+    ['managed_postgres', 'managed_database', 'postgresql', 'supabase_project', 'redis_key_value'].includes(rt)
+  ) {
+    return 'database';
+  }
+  if (['web_service', 'static_site', 'private_service', 'background_worker', 'cron_job', 'vercel_project', 'worker_script', 'dns_zone'].includes(rt)) {
+    return 'web';
+  }
+  if (['container', 'pod', 'deployment', 'fly_machine'].includes(rt)) {
+    return 'container';
+  }
+  if (rt === 'serverless_function') {
+    return 'serverless';
+  }
+  return 'compute';
 }
 
 export function formatBytesCompact(val?: number | null): string {

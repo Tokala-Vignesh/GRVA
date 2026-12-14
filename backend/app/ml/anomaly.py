@@ -13,6 +13,23 @@ logger = logging.getLogger("cloudsentinel.ml.anomaly")
 
 MIN_TRAINING_SAMPLES = 15
 
+
+def is_significant_anomaly(
+    cpu: Optional[float],
+    cpu_roc: Optional[float] = None,
+    mem: Optional[float] = None,
+    disk: Optional[float] = None,
+) -> bool:
+    """Return True only when telemetry shows elevated utilization or a major CPU jump."""
+    roc_abs = abs(float(cpu_roc or 0.0))
+    if cpu is not None and (cpu >= 65.0 or (cpu >= 35.0 and roc_abs >= 25.0)):
+        return True
+    if mem is not None and mem >= 80.0:
+        return True
+    if disk is not None and disk >= 85.0:
+        return True
+    return False
+
 class AnomalyDetector:
     """
     Multivariate Anomaly Detection using Scikit-Learn Isolation Forest.
@@ -60,14 +77,13 @@ class AnomalyDetector:
         df["cpu_rolling_mean"] = df["cpu"].rolling(window=3, min_periods=1).mean()
         df["cpu_rolling_std"] = df["cpu"].rolling(window=3, min_periods=1).std().fillna(0.0)
 
-        # Network features
+        # Network delta (rate of change, ignoring monotonic counter wraps)
         if "net_in" in df.columns and not df["net_in"].isna().all():
-            df["net_in_roc"] = df["net_in"].diff().fillna(0.0)
+            df["net_in_roc"] = df["net_in"].diff().fillna(0.0).clip(lower=0.0)
         else:
-            df["net_in"] = 0.0
             df["net_in_roc"] = 0.0
 
-        feature_cols = ["cpu", "cpu_roc", "cpu_rolling_mean", "cpu_rolling_std", "net_in", "net_in_roc"]
+        feature_cols = ["cpu", "cpu_roc", "cpu_rolling_mean", "cpu_rolling_std", "net_in_roc"]
         
         # Add memory if available
         if "mem" in df.columns and not df["mem"].isna().all():
@@ -133,9 +149,9 @@ class AnomalyDetector:
                 "message": "Telemetry features could not be formed due to missing core dimensions.",
             }
 
-        # Load or train model
+        # Load or train model (retrain automatically if feature schema changed)
         model = self.load_model(resource_id)
-        if model is None:
+        if model is None or getattr(model, "n_features_in_", None) != feature_df.shape[1]:
             model = self.train_or_update_model(resource_id, feature_df)
             # Register in MLModelMetadata
             existing_meta = db_session.query(MLModelMetadata).filter_by(target_resource_id=resource_id).first()
@@ -157,7 +173,17 @@ class AnomalyDetector:
         pred = model.predict(latest_observation)[0] # 1 for inlier, -1 for anomaly
         raw_score = model.decision_function(latest_observation)[0] # Lower score = more anomalous
 
-        is_anomaly = bool(pred == -1)
+        raw_pred_anomaly = bool(pred == -1)
+        latest_cpu = float(latest_observation["cpu"].iloc[0])
+        latest_roc = float(latest_observation["cpu_roc"].iloc[0])
+        latest_mem = float(latest_observation["mem"].iloc[0]) if "mem" in latest_observation.columns else None
+        latest_disk = samples[0].disk_usage_percent
+        is_anomaly = raw_pred_anomaly and is_significant_anomaly(
+            cpu=latest_cpu,
+            cpu_roc=latest_roc,
+            mem=latest_mem,
+            disk=latest_disk,
+        )
 
         # Calibrate severity based on decision score (typical range -0.5 to 0.5)
         severity = "normal"
@@ -171,8 +197,8 @@ class AnomalyDetector:
 
         # Extract evidence metrics
         evidence = {
-            "current_cpu": float(latest_observation["cpu"].iloc[0]),
-            "cpu_rate_of_change": float(latest_observation["cpu_roc"].iloc[0]),
+            "current_cpu": latest_cpu,
+            "cpu_rate_of_change": latest_roc,
             "cpu_rolling_mean": float(latest_observation["cpu_rolling_mean"].iloc[0]),
             "raw_decision_score": float(raw_score),
         }

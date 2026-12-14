@@ -348,6 +348,8 @@ export interface ProjectResourceSummary {
   region: string;
   status: string;
   instance_type?: string | null;
+  ip_address?: string | null;
+  private_ip?: string | null;
   last_collected_at: string | null;
   latest_cpu: number | null;
   latest_memory: number | null;

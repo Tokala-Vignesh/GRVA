@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.core.config import settings
+from app.database.init_db import init_database
 from app.database.session import SyncSessionLocal
 from app.models.entities import CloudConnection, CloudResource
 from app.agents.tools import AgentTools
@@ -19,6 +20,7 @@ client = TestClient(app)
 
 def _seed_multi_cloud_fixture():
     """Insert deterministic multi-cloud connections & resources in isolated test DB."""
+    init_database()
     suffix = uuid.uuid4().hex[:6]
     with SyncSessionLocal() as session:
         aws_conn = CloudConnection(
@@ -328,6 +330,16 @@ def test_streaming_chat_402_still_returns_running_services_and_query_aware_agent
         after_log = next(a["tasks_today"] for a in after_status if a["agent_id"] == "log_agent")
         assert after_sec == before_sec + 1
         assert after_log == before_log  # Other agents must NOT run when security_agent runs manually!
+
+        # Verify every listed agent in /ai/agents/status executes cleanly individually
+        all_agents = client.get("/api/v1/ai/agents/status", headers=headers).json()["agents"]
+        for ag in all_agents:
+            r = client.post(f"/api/v1/ai/agents/{ag['agent_id']}/run", json={}, headers=headers)
+            assert r.status_code == 200, f"Agent {ag['agent_id']} failed: {r.text}"
+            body = r.json()
+            assert body["agent_id"] == ag["agent_id"]
+            assert body["execution"]["status"] in ("completed", "waiting", "skipped")
+            assert body["finding"]["summary"]
     finally:
         _cleanup_fixture(conn_ids, res_ids)
         multi_agent_system.latest_run_timeline = []

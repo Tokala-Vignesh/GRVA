@@ -851,12 +851,22 @@ class MonitoringWorker:
                     if inc_meta:
                         newly_created.append(inc_meta)
 
-                # Isolation Forest multivariate anomaly trigger
+                # Isolation Forest multivariate anomaly trigger (guarded against benign idle fluctuations)
+                from app.ml.anomaly import is_significant_anomaly
+
                 anom = self.anomaly_detector.evaluate_resource(r.id, session)
-                if anom.get("status") == "analyzed" and anom.get("is_anomaly"):
+                cpu_val = latest_metric.cpu_usage_percent
+                cpu_roc = float((anom.get("evidence") or {}).get("cpu_rate_of_change") or 0.0)
+                meaningful_anomaly = is_significant_anomaly(
+                    cpu=cpu_val,
+                    cpu_roc=cpu_roc,
+                    mem=latest_metric.memory_usage_percent,
+                    disk=latest_metric.disk_usage_percent,
+                )
+                if anom.get("status") == "analyzed" and anom.get("is_anomaly") and meaningful_anomaly:
                     observed_val = (
-                        float(latest_metric.cpu_usage_percent)
-                        if latest_metric.cpu_usage_percent is not None
+                        float(cpu_val)
+                        if cpu_val is not None
                         else float(anom.get("anomaly_score", -0.1))
                     )
                     inc_meta = self._trigger_alert(
@@ -864,7 +874,7 @@ class MonitoringWorker:
                         resource=r,
                         rule_name="ML Anomaly Detected (Isolation Forest)",
                         metric_name="cpu_usage_percent",
-                        threshold=0.0,
+                        threshold=65.0,
                         observed=observed_val,
                         severity=str(anom.get("severity") or "high"),
                     )

@@ -114,9 +114,9 @@ def parse_supabase_prometheus_db_metrics(prom_text: str) -> Dict[str, Any]:
             blks_hit_by_db[datname or "default"] = val
         elif metric_name == "pg_stat_database_blks_read_total" and _is_user_db(datname):
             blks_read_by_db[datname or "default"] = val
-        elif metric_name == "pg_database_size_mb" and _is_user_db(datname):
+        elif metric_name == "pg_database_size_mb" and datname != "template0":
             db_size_mb_by_db[datname or "default"] = val
-        elif metric_name == "pg_database_size_bytes" and _is_user_db(datname) and (datname or "default") not in db_size_mb_by_db:
+        elif metric_name == "pg_database_size_bytes" and datname != "template0" and (datname or "default") not in db_size_mb_by_db:
             db_size_mb_by_db[datname or "default"] = val / (1024.0 * 1024.0)
         elif metric_name == "pg_wal_size_mb":
             pg_wal_size_mb = val
@@ -179,7 +179,7 @@ def parse_supabase_prometheus_db_metrics(prom_text: str) -> Dict[str, Any]:
         extracted["active_xact_runtime_seconds"] = round(active_xact_runtime, 3)
 
     if db_size_mb_by_db:
-        extracted["database_size_mb"] = round(_prefer_postgres_or_sum(db_size_mb_by_db) or 0.0, 2)
+        extracted["database_size_mb"] = round(sum(db_size_mb_by_db.values()), 2)
     if pg_wal_size_mb is not None:
         extracted["wal_size_mb"] = round(pg_wal_size_mb, 2)
 
@@ -238,6 +238,9 @@ def collect_supabase_deep_telemetry(
                     if res_list and isinstance(res_list, list) and "count" in res_list[0]:
                         data["api_requests_total"] = int(res_list[0]["count"])
                         data["available"] = True
+                    elif isinstance(res_list, list):
+                        data["api_requests_total"] = 0
+                        data["available"] = True
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 data["error"] = f"Supabase API unreachable: {exc}"
                 return SupabaseDeepTelemetry(**data)
@@ -285,6 +288,14 @@ def collect_supabase_deep_telemetry(
                     data["api_counts_series"] = buckets
                     if buckets:
                         data["available"] = True
+                        if not data.get("api_requests_total"):
+                            data["api_requests_total"] = sum(
+                                b.total_rest_requests
+                                + b.total_auth_requests
+                                + b.total_realtime_requests
+                                + b.total_storage_requests
+                                for b in buckets
+                            )
             except Exception as exc:
                 logger.debug(f"[SupabaseTelemetry] usage.api-counts skipped for {project_ref}: {exc}")
 
@@ -390,6 +401,93 @@ def collect_supabase_deep_telemetry(
                         data["available"] = True
             except Exception as exc:
                 logger.debug(f"[SupabaseTelemetry] pg_stat_statements query skipped for {project_ref}: {exc}")
+
+            # 6. Fallback read-only SQL queries when Prometheus lacks DB activity/size/stat totals
+            needs_pg_stat_db = any(
+                data.get(k) is None
+                for k in (
+                    "active_backends",
+                    "cache_hit_ratio_percent",
+                    "xact_commit_total",
+                    "xact_rollback_total",
+                    "deadlocks_total",
+                    "database_size_mb",
+                )
+            )
+            if needs_pg_stat_db:
+                try:
+                    db_stats_resp = client.post(
+                        f"{base_url}/projects/{project_ref}/database/query",
+                        headers=headers,
+                        json={
+                            "query": (
+                                "SELECT "
+                                "coalesce(sum(numbackends), 0)::int AS active_backends, "
+                                "coalesce(sum(xact_commit), 0)::float AS xact_commit_total, "
+                                "coalesce(sum(xact_rollback), 0)::float AS xact_rollback_total, "
+                                "coalesce(sum(deadlocks), 0)::float AS deadlocks_total, "
+                                "coalesce(sum(conflicts), 0)::float AS conflicts_total, "
+                                "coalesce(sum(blks_hit), 0)::float AS blks_hit_total, "
+                                "coalesce(sum(blks_read), 0)::float AS blks_read_total, "
+                                "round(((SELECT coalesce(sum(pg_database_size(oid)), 0) FROM pg_database WHERE datname <> 'template0')::numeric / (1024.0 * 1024.0)), 2)::float AS database_size_mb "
+                                "FROM pg_stat_database "
+                                "WHERE datname NOT IN ('template0', 'template1');"
+                            )
+                        },
+                    )
+                    if db_stats_resp.status_code in (200, 201):
+                        rows = db_stats_resp.json() or []
+                        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                            row = rows[0]
+                            if data.get("active_backends") is None and row.get("active_backends") is not None:
+                                data["active_backends"] = int(row["active_backends"])
+                            for key in ("xact_commit_total", "xact_rollback_total", "deadlocks_total", "conflicts_total", "database_size_mb"):
+                                if data.get(key) is None and row.get(key) is not None:
+                                    data[key] = round(float(row[key]), 2)
+                            hits = row.get("blks_hit_total")
+                            reads = row.get("blks_read_total")
+                            if data.get("cache_hit_ratio_percent") is None and hits is not None and reads is not None:
+                                h_val, r_val = float(hits), float(reads)
+                                data.setdefault("blks_hit_total", round(h_val, 2))
+                                data.setdefault("blks_read_total", round(r_val, 2))
+                                if (h_val + r_val) > 0:
+                                    data["cache_hit_ratio_percent"] = round((h_val / (h_val + r_val)) * 100.0, 2)
+                            data["available"] = True
+                except Exception as exc:
+                    logger.debug(f"[SupabaseTelemetry] pg_stat_database fallback query skipped for {project_ref}: {exc}")
+
+            if data.get("active_backends") is None and data.get("activity_by_state"):
+                data["active_backends"] = sum(item.count for item in data["activity_by_state"])
+
+            if data.get("pg_stat_statements_available") and data.get("mean_query_exec_time_ms") is None:
+                try:
+                    stmt_tot_resp = client.post(
+                        f"{base_url}/projects/{project_ref}/database/query",
+                        headers=headers,
+                        json={
+                            "query": (
+                                "SELECT "
+                                "coalesce(sum(calls), 0)::float AS total_queries, "
+                                "round((coalesce(sum(total_exec_time), 0) / 1000.0)::numeric, 4)::float AS total_query_time_seconds "
+                                "FROM pg_stat_statements;"
+                            )
+                        },
+                    )
+                    if stmt_tot_resp.status_code in (200, 201):
+                        rows = stmt_tot_resp.json() or []
+                        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                            tq = rows[0].get("total_queries")
+                            tt = rows[0].get("total_query_time_seconds")
+                            if tq is not None:
+                                tq_f = float(tq)
+                                data["total_queries"] = round(tq_f, 2)
+                                if tt is not None:
+                                    tt_f = float(tt)
+                                    data["total_query_time_seconds"] = round(tt_f, 4)
+                                    if tq_f > 0:
+                                        data["mean_query_exec_time_ms"] = round((tt_f / tq_f) * 1000.0, 3)
+                except Exception as exc:
+                    logger.debug(f"[SupabaseTelemetry] pg_stat_statements totals fallback skipped for {project_ref}: {exc}")
 
     except Exception as exc:
         logger.warning(f"[SupabaseTelemetry] Failed collecting deep telemetry for {project_ref}: {exc}")

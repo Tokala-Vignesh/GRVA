@@ -87,3 +87,79 @@ def test_forecaster_insufficient_samples():
     ]
     forecast = ResourceForecaster.forecast_metric(samples, "cpu_usage_percent")
     assert forecast["status"] == "insufficient_data"
+
+
+def test_ml_anomaly_alert_skips_idle_false_positives():
+    import uuid
+    from unittest.mock import patch
+    from app.database.init_db import init_database
+    from app.database.session import SyncSessionLocal
+    from app.models.entities import Alert, CloudConnection, CloudResource, Incident
+    from app.workers.scheduler import MonitoringWorker
+
+    init_database()
+    prefix = uuid.uuid4().hex[:8]
+    now = datetime.now(timezone.utc)
+    worker_inst = MonitoringWorker()
+
+    with SyncSessionLocal() as session:
+        conn = CloudConnection(
+            name=f"ML Guard {prefix}",
+            provider="supabase",
+            account_id=f"sb-{prefix}",
+            credential_ref=f"ref-ml-{prefix}",
+            region="ap-northeast-1",
+            status="connected",
+            last_sync_at=now,
+        )
+        session.add(conn)
+        session.flush()
+        res = CloudResource(
+            connection_id=conn.id,
+            provider="supabase",
+            resource_id=f"supabase-ml-{prefix}",
+            resource_name=f"IdleDB-{prefix}",
+            resource_type="managed_postgres",
+            region="ap-northeast-1",
+            status="running",
+            last_collected_at=now,
+        )
+        session.add(res)
+        session.flush()
+        session.add(
+            InfrastructureMetric(
+                resource_id=res.id,
+                timestamp=now,
+                cpu_usage_percent=1.2,
+                memory_usage_percent=48.0,
+                disk_usage_percent=14.0,
+                source="supabase_prometheus",
+            )
+        )
+        session.commit()
+        conn_id, res_id = conn.id, res.id
+
+    try:
+        fake_anom = {
+            "status": "analyzed",
+            "is_anomaly": True,
+            "anomaly_score": -0.05,
+            "severity": "medium",
+            "evidence": {"current_cpu": 1.2, "cpu_rate_of_change": 0.4},
+        }
+        with patch.object(worker_inst.anomaly_detector, "evaluate_resource", return_value=fake_anom):
+            worker_inst.job_alert_evaluation()
+
+        with SyncSessionLocal() as session:
+            alerts = session.query(Alert).filter_by(resource_id=res_id).all()
+            incidents = session.query(Incident).filter_by(resource_id=res_id).all()
+            assert alerts == []
+            assert incidents == []
+    finally:
+        with SyncSessionLocal() as session:
+            session.query(Alert).filter_by(resource_id=res_id).delete()
+            session.query(Incident).filter_by(resource_id=res_id).delete()
+            session.query(InfrastructureMetric).filter_by(resource_id=res_id).delete()
+            session.query(CloudResource).filter_by(id=res_id).delete()
+            session.query(CloudConnection).filter_by(id=conn_id).delete()
+            session.commit()

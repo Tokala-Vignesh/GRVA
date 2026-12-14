@@ -163,6 +163,7 @@ npm run build:ts --prefix desktop
 
 ## Documentation Index
 
+- [Full System Design Document (Markdown)](docs/design-document.md) | [PDF Version](docs/design-document.pdf)
 - [AI Agents Architecture Guide (What, Why & How)](docs/ai-agents.md)
 - [What is Task Pipeline? (Autonomous Workflow Guide)](docs/task-pipeline.md)
 - [UI Screens & Design System Guide](UI_SCREENS.md)

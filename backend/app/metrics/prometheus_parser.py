@@ -1,9 +1,52 @@
+import json
 import threading
+from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+from app.core.config import settings
+
 _CPU_BASELINE_LOCK = threading.Lock()
-# Maps resource_key -> (prev_idle_seconds, prev_total_seconds) for real interval CPU % calculation
-_CPU_PREV_SAMPLE: Dict[str, Tuple[float, float]] = {}
+# Maps resource_key -> (prev_idle_seconds, prev_total_seconds, last_cpu_percent)
+_CPU_PREV_SAMPLE: Dict[str, Tuple[float, float, Optional[float]]] = {}
+_CPU_BASELINE_LOADED = False
+
+
+def _baseline_path() -> Path:
+    return settings.DATA_DIR / "prom_cpu_baselines.json"
+
+
+def _load_baselines_locked() -> None:
+    global _CPU_BASELINE_LOADED
+    if _CPU_BASELINE_LOADED:
+        return
+    _CPU_BASELINE_LOADED = True
+    try:
+        path = _baseline_path()
+        if not path.exists():
+            return
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if isinstance(v, list) and len(v) >= 2:
+                    last_pct = float(v[2]) if len(v) >= 3 and v[2] is not None else None
+                    _CPU_PREV_SAMPLE[str(k)] = (float(v[0]), float(v[1]), last_pct)
+    except Exception:
+        pass
+
+
+def _save_baselines_locked() -> None:
+    try:
+        path = _baseline_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Only persist real provider keys (skip ephemeral unit-test keys)
+        payload = {
+            k: [v[0], v[1], v[2]]
+            for k, v in _CPU_PREV_SAMPLE.items()
+            if not k.startswith("prom-test-")
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _extract_mountpoint(metric_part: str) -> str:
@@ -108,16 +151,29 @@ def parse_prometheus_node_metrics(
             computed: Optional[float] = None
             if cache_key:
                 with _CPU_BASELINE_LOCK:
+                    _load_baselines_locked()
                     prev = _CPU_PREV_SAMPLE.get(cache_key)
                     if prev is not None:
                         d_total = total_cpu - prev[1]
                         d_idle = idle_cpu - prev[0]
-                        if d_total > 0.01:
+                        if d_total > 0.01 and d_idle >= 0:
                             computed = max(0.0, min(100.0, ((d_total - d_idle) / d_total) * 100.0))
-                    _CPU_PREV_SAMPLE[cache_key] = (idle_cpu, total_cpu)
+                            _CPU_PREV_SAMPLE[cache_key] = (idle_cpu, total_cpu, round(computed, 2))
+                            _save_baselines_locked()
+                        elif abs(d_total) <= 0.01 and prev[2] is not None:
+                            # Identical cached Prometheus snapshot within scrape TTL: keep last interval %
+                            computed = prev[2]
+                        else:
+                            # Counter reset (host reboot): re-seed baseline
+                            computed = max(0.0, min(100.0, ((total_cpu - idle_cpu) / total_cpu) * 100.0))
+                            _CPU_PREV_SAMPLE[cache_key] = (idle_cpu, total_cpu, round(computed, 2))
+                            _save_baselines_locked()
+                    else:
+                        computed = max(0.0, min(100.0, ((total_cpu - idle_cpu) / total_cpu) * 100.0))
+                        _CPU_PREV_SAMPLE[cache_key] = (idle_cpu, total_cpu, round(computed, 2))
+                        _save_baselines_locked()
 
             if computed is None:
-                # First scrape or upstream cached counter: cumulative active fraction
                 computed = max(0.0, min(100.0, ((total_cpu - idle_cpu) / total_cpu) * 100.0))
             cpu_percent = round(computed, 2)
 

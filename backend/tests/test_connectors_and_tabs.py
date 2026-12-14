@@ -48,6 +48,20 @@ def test_prometheus_parser_real_math_and_no_hardcoded_cpu():
     assert first["network_rx_bytes"] == 1048576.0
     assert first["network_tx_bytes"] == 2097152.0
 
+    # Second scrape with +92s idle and +100s total => 8.0% interval CPU
+    second_prom = (
+        'node_cpu_seconds_total{cpu="0",mode="idle"} 5518.45\n'
+        'node_cpu_seconds_total{cpu="0",mode="iowait"} 104.15\n'
+        'node_cpu_seconds_total{cpu="0",mode="system"} 65.69\n'
+        'node_cpu_seconds_total{cpu="0",mode="user"} 66.70\n'
+    )
+    second = parse_prometheus_node_metrics(second_prom, cache_key=key)
+    assert second["cpu_percent"] == 8.0
+
+    # Cached identical snapshot keeps last interval CPU instead of reverting to cumulative average
+    cached = parse_prometheus_node_metrics(second_prom, cache_key=key)
+    assert cached["cpu_percent"] == 8.0
+
     # PrivateServerConnector must NOT fallback to hardcoded 15.0 when CPU absent
     priv = PrivateServerConnector("c-priv", "Linux-Node", {"endpoint_url": "http://127.0.0.1:9100/metrics"})
     no_cpu = priv._parse_prometheus_text("node_memory_MemTotal_bytes 1000\nnode_memory_MemAvailable_bytes 400\n")

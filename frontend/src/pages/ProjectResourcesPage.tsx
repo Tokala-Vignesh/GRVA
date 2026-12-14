@@ -13,6 +13,8 @@ import { LoadingState } from '../components/common/LoadingState';
 import {
   formatBytesCompact,
   formatRelativeTime,
+  formatResourceMetricCell,
+  formatResourceTypeLabel,
   formatUtcTimestamp,
 } from '../utils/projectFormatters';
 
@@ -94,7 +96,7 @@ export const ProjectResourcesPage: React.FC = () => {
         </div>
       ),
     },
-    { key: 'type', header: 'Type', render: (r) => <span className="text-slate-600">{r.resource_type}</span> },
+    { key: 'type', header: 'Type', render: (r) => <span className="text-slate-600">{formatResourceTypeLabel(r.resource_type)}</span> },
     { key: 'region', header: 'Region', render: (r) => <span className="text-slate-600">{r.region}</span> },
     {
       key: 'instance',
@@ -114,7 +116,7 @@ export const ProjectResourcesPage: React.FC = () => {
       header: 'CPU',
       render: (r) => (
         <span className="font-semibold text-slate-800">
-          {r.latest_cpu !== null && r.latest_cpu !== undefined ? `${r.latest_cpu.toFixed(1)}%` : '—'}
+          {formatResourceMetricCell(r.latest_cpu, 'cpu', r, project.provider)}
         </span>
       ),
     });
@@ -125,7 +127,7 @@ export const ProjectResourcesPage: React.FC = () => {
       header: 'Memory',
       render: (r) => (
         <span className="text-slate-700">
-          {r.latest_memory !== null && r.latest_memory !== undefined ? `${r.latest_memory.toFixed(1)}%` : 'Not collected'}
+          {formatResourceMetricCell(r.latest_memory, 'memory', r, project.provider)}
         </span>
       ),
     });
@@ -136,7 +138,7 @@ export const ProjectResourcesPage: React.FC = () => {
       header: 'Disk',
       render: (r) => (
         <span className="text-slate-700">
-          {r.latest_disk !== null && r.latest_disk !== undefined ? `${r.latest_disk.toFixed(1)}%` : 'Not collected'}
+          {formatResourceMetricCell(r.latest_disk, 'disk', r, project.provider)}
         </span>
       ),
     });
@@ -182,6 +184,7 @@ export const ProjectResourcesPage: React.FC = () => {
         columns={columns}
         data={filtered}
         rowKey={(r) => r.id}
+        onRowClick={(r) => navigate(`/projects/${project.id}/metrics?resource=${encodeURIComponent(r.id)}`)}
         emptyState={
           <EmptyState
             icon={<Server className="w-6 h-6" />}
